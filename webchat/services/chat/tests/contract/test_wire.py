@@ -1,0 +1,90 @@
+import json
+import asyncio
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
+
+from tests.helpers import HTTP, WS, exchange, frame, identity, policy, receive, send_frame
+
+ROOT = Path("/contracts")
+DOCS = {p.name: yaml.safe_load(p.read_text()) for p in ROOT.glob("*.yaml")}
+REGISTRY = Registry().with_resources(
+    ((ROOT / name).as_uri(), Resource.from_contents(doc, default_specification=DRAFT202012))
+    for name, doc in DOCS.items()
+)
+
+
+def validate(name, path, data):
+    schema = {"$ref": (ROOT / name).as_uri() + "#/components/" + path}
+    Draft202012Validator(schema, registry=REGISTRY, format_checker=FormatChecker()).validate(data)
+
+
+def check_frame(data):
+    for name in ["asyncapi.yaml", "asyncapi.bundled.yaml"]:
+        key, spec = next((key, spec) for key, spec in DOCS[name]["components"]["messages"].items()
+                         if spec["name"] == data["type"])
+        path = f"messages/{key}/payload"
+        if "schemaFormat" in spec["payload"]:
+            path += "/schema"
+        validate(name, path, data)
+
+
+@pytest.mark.asyncio
+async def test_all_ten_events_against_source_and_bundle():
+    room, (user, token) = str(uuid4()), identity()
+    await policy(room, user, can_read=True, can_send=True)
+    async with connect(WS) as ws:
+        for cmd, expected in [(frame("session.authenticate", access_token=token), "session.ready"),
+                              (frame("conversation.subscribe", conversation_id=room), "conversation.subscribed")]:
+            check_frame(cmd)
+            reply = await exchange(ws, cmd)
+            check_frame(reply)
+            assert reply["type"] == expected
+        cmd = send_frame(room)
+        check_frame(cmd)
+        await ws.send(json.dumps(cmd))
+        replies = [await receive(ws), await receive(ws)]
+        assert {msg["type"] for msg in replies} == {"message.ack", "message.created"}
+        for msg in replies:
+            check_frame(msg)
+            validate("openapi.yaml", "schemas/Message", msg["message"])
+        leave = frame("conversation.unsubscribe", conversation_id=room)
+        check_frame(leave)
+        check_frame(await exchange(ws, leave))
+        denied = await exchange(ws, cmd)
+        check_frame(denied)
+        assert denied["code"] == "NOT_SUBSCRIBED"
+
+
+@pytest.mark.asyncio
+async def test_auth_errors_and_gateway_boundary():
+    async with connect(WS) as ws:
+        denied = await exchange(ws, send_frame(uuid4()))
+        check_frame(denied)
+        assert denied["code"] == "UNAUTHENTICATED"
+        with pytest.raises(ConnectionClosed):
+            await ws.recv()
+    async with httpx.AsyncClient(base_url=HTTP) as client:
+        room = uuid4()
+        assert (await client.get(f"/internal/v1/conversations/{room}/members/{uuid4()}/permissions")).status_code == 404
+        reply = await client.post(f"/api/v1/conversations/{room}/attachments")
+        assert reply.status_code == 401
+        validate("openapi.yaml", "schemas/ErrorResponse", reply.json())
+
+
+@pytest.mark.asyncio
+async def test_authentication_deadline():
+    async with connect(WS) as ws:
+        error = json.loads(await asyncio.wait_for(ws.recv(), timeout=7))
+        check_frame(error)
+        assert error["code"] == "UNAUTHENTICATED" and error["request_id"] is None
+        with pytest.raises(ConnectionClosed):
+            await ws.recv()

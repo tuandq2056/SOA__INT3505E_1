@@ -827,7 +827,7 @@ paths:
                         sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
                         created_at: '2026-11-26T14:47:30Z'
                         client_message_id: d1000000-0000-4000-8000-000000000012
-                        content: { type: text, text: Mà ai chạy Prism lúc demo vậy? }
+                        content: { type: text, text: "Mà ai chạy Prism lúc demo vậy?" }
                       - id: e1000000-0000-4000-8000-000000000011
                         conversation_id: c1000000-0000-4000-8000-000000000001
                         seq: 11

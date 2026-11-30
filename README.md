@@ -25,14 +25,17 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 │   ├── demo/              # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
 │   └── slides/            # Slide thuyết trình
 └── webchat/
+    ├── services/
+    │   └── chat/                   # Mã nguồn, kiểm thử và Docker Compose của Chat Service
     └── contracts/
         ├── openapi.yaml            # REST: Public API /api/v1 và Internal API /internal/v1
         ├── asyncapi.yaml           # WebSocket /ws/v1/chat
         └── asyncapi.bundled.yaml   # Bản bundle để mở trên AsyncAPI Studio
 ```
 
-Các thư mục `webchat/identity`, `webchat/social`, `webchat/chat`, `webchat/web` và
-`docker-compose.yml` sẽ được thêm từ tuần 13.
+Sau mốc thiết kế tuần 12, luồng gửi tin WebSocket và đính kèm đã được triển khai tại
+[`webchat/services/chat`](webchat/services/chat). Xem [báo cáo Chat Service](webchat/services/chat/docs/Chat_Service.md) để chạy
+dịch vụ, kiểm thử từng tầng và triển khai với Identity và Social.
 
 ## Xem Contract API
 

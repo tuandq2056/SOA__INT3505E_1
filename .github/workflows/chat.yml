@@ -1,0 +1,28 @@
+name: Chat service
+on:
+  pull_request:
+    paths: ["webchat/services/chat/**", "webchat/contracts/**", ".github/workflows/chat.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: webchat/services/chat
+    env:
+      COMPOSE_FILE: compose.yaml:compose.test.yaml
+      COMPOSE_PROJECT_NAME: chat-ci
+      COMPOSE_ENV_FILES: tests/test.env
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Chat with PostgreSQL, MinIO and Nginx
+        run: docker compose run --build --rm tests
+      - name: Show Chat logs on failure
+        if: failure()
+        run: docker compose logs --tail=100 chat migrate gateway
+      - name: Stop disposable test stack
+        if: always()
+        run: docker compose down --volumes
