@@ -13,10 +13,10 @@ HTTP = "http://gateway:8080"
 WS = "ws://gateway:8080/ws/v1/chat"
 
 
-def identity():
+def identity(ttl=3600):
     user = str(uuid4())
     token = jwt.encode({"iss": os.environ["CHAT_JWT_ISSUER"], "sub": user, "username": "u_" + user[:8],
-                        "exp": int(time.time()) + 3600, "aud": "webchat"}, os.environ["CHAT_USER_JWT_KEY"])
+                        "exp": int(time.time()) + ttl, "aud": "webchat"}, os.environ["CHAT_USER_JWT_KEY"])
     return user, token
 
 

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import asyncpg
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from pydantic import ValidationError
 
 from .application import send_message
@@ -66,8 +66,10 @@ async def receive(socket):
     if packet["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(packet["code"])
     raw = packet.get("text")
-    if raw is None or len(raw.encode("utf-8")) > 32768:
-        raise ChatError("INVALID_FRAME", 422, "Expected a UTF-8 text frame of at most 32 KiB.")
+    if raw is None:
+        raise WebSocketException(code=1003, reason="Expected a UTF-8 text frame.")
+    if len(raw.encode("utf-8")) > 32 * 1024:
+        raise WebSocketException(code=1009, reason="Message exceeds 32 KiB.")
     try:
         return json.loads(raw)
     except (ValueError, RecursionError):
@@ -99,7 +101,12 @@ async def handle(state, peer, cmd):
             state.wake.set()
         await peer.send(ack)
     elif cmd.type == "conversation.subscribe":
-        await state.permissions.require(room, peer.user.id, "can_read")
+        try:
+            await state.permissions.require(room, peer.user.id, "can_read")
+        except ChatError as exc:
+            if exc.code == "CONVERSATION_NOT_FOUND":
+                state.rooms.leave(room, peer)
+            raise
         # Register before taking the snapshot. Live deliveries wait behind the subscribed reply.
         async with peer.lock:
             state.rooms.join(room, peer)
@@ -133,8 +140,10 @@ async def chat_socket(socket: WebSocket):
                 continue
             except TimeoutError:
                 if timer.expired():
-                    await peer.send(ChatError("UNAUTHENTICATED", 401, "Authentication deadline expired.").frame(rid))
-                    await socket.close(code=1008)
+                    waiting_for_auth = peer.user is None
+                    reason = "Authentication deadline expired." if waiting_for_auth else "Access token expired."
+                    await peer.send(ChatError("UNAUTHENTICATED", 401, reason).frame(rid))
+                    await socket.close(code=4408 if waiting_for_auth else 4401)
                     return
                 error = unavailable()
             except ValidationError:
@@ -145,7 +154,7 @@ async def chat_socket(socket: WebSocket):
                 error = unavailable()
             await peer.send(error.frame(rid))
             if peer.user is None:
-                await socket.close(code=1008)
+                await socket.close(code=4401 if error.code == "UNAUTHENTICATED" else 1008)
                 return
     except (WebSocketDisconnect, OSError):
         pass

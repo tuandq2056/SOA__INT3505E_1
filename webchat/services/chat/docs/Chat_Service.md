@@ -68,6 +68,9 @@ sequenceDiagram
 
 | Tình huống | Kết quả client |
 | --- | --- |
+| Socket chưa gửi `session.authenticate` sau 5 giây | Chat gửi `error` và đóng với mã `4408`. |
+| JWT sai, hết hạn hoặc JWT dịch vụ | `UNAUTHENTICATED`, đóng với mã `4401`. Phiên đã xác thực cũng đóng với mã này khi JWT hết hạn. |
+| Gửi khung nhị phân hoặc tin vượt 32 KiB UTF-8 | Đóng với mã `1003` cho khung nhị phân, `1009` khi vượt giới hạn. |
 | Socket chưa vào phòng | `error.code=NOT_SUBSCRIBED` |
 | Người ngoài hoặc phòng không tồn tại | `CONVERSATION_NOT_FOUND` |
 | Social cho đọc và chặn gửi | `FRIENDSHIP_REQUIRED` |
@@ -104,7 +107,7 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 
 ## Kiểm thử
 
-Ngày 01/12/2026, lệnh chạy toàn bộ bên dưới trả `32 passed in 10.37s` trên Docker Desktop. Kết quả gồm 11 unit, 2 integration, 8 contract và 11 E2E, không có ca bỏ qua. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
+Ngày 01/12/2026, bộ kiểm thử trả `40 passed in 12.79s` trên Docker Desktop, gồm 12 unit, 2 integration, 15 contract và 11 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
 
 Từ gốc repo trên PowerShell, dùng Docker Desktop với Linux containers và Docker Compose v2. Project QA có database, volume MinIO và cổng gateway riêng. Bộ kiểm thử có tạo trigger lỗi có chủ đích trong database QA.
 
