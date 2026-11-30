@@ -4,7 +4,7 @@ WebChat cho phép chat riêng, chat nhóm, gửi tệp và bản ghi âm, tìm k
 tiếng và tóm tắt tin chưa đọc. Hệ thống gồm ba dịch vụ **Identity**, **Social** và **Chat** (FastAPI),
 một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tích hợp qua REST và WebSocket.
 
-## Trạng thái hiện tại (tuần 12 – Design Review)
+## Trạng thái hiện tại (cập nhật frontend tuần 13)
 
 | Hạng mục | Trạng thái |
 |---|---|
@@ -12,7 +12,7 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 | Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Xong |
 | Tài liệu thiết kế, sơ đồ (resource model, ERD, kiến trúc, hexagonal) | Xong, trong `docs/` |
 | Backend Identity / Social / Chat | Chưa bắt đầu (tuần 13–15) |
-| Web frontend | Chưa bắt đầu (tuần 13–15) |
+| Web frontend | Đã có khung React/TypeScript/Vite, đăng ký/đăng nhập và lịch sử chat trên Prism (tuần 13) |
 
 ## Cấu trúc thư mục
 
@@ -25,14 +25,25 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 │   ├── demo/              # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
 │   └── slides/            # Slide thuyết trình
 └── webchat/
-    └── contracts/
-        ├── openapi.yaml            # REST: Public API /api/v1 và Internal API /internal/v1
-        ├── asyncapi.yaml           # WebSocket /ws/v1/chat
-        └── asyncapi.bundled.yaml   # Bản bundle để mở trên AsyncAPI Studio
+    ├── contracts/
+    │   ├── openapi.yaml            # REST: Public API /api/v1 và Internal API /internal/v1
+    │   ├── asyncapi.yaml           # WebSocket /ws/v1/chat
+    │   └── asyncapi.bundled.yaml   # Bản bundle để mở trên AsyncAPI Studio
+    └── web/                       # React + TypeScript + Vite; xem web/README.md
 ```
 
-Các thư mục `webchat/identity`, `webchat/social`, `webchat/chat`, `webchat/web` và
+Các thư mục `webchat/identity`, `webchat/social`, `webchat/chat` và
 `docker-compose.yml` sẽ được thêm từ tuần 13.
+
+## Chạy frontend tuần 13
+
+Trong `webchat/web/`, chạy `npm.cmd ci` và sao chép `.env.example` thành `.env`.
+Mở hai terminal: `npm.cmd run mock` để bật Prism tại `http://localhost:4010` và
+`npm.cmd run dev` để bật frontend tại `http://127.0.0.1:5173`. Trên Linux/macOS dùng `npm`.
+
+Đăng nhập demo bằng `long` / `example123`. Prism trả dữ liệu mẫu cố định, không lưu tài khoản mới.
+Frontend lấy danh tính từ `/api/v1/users/me` và so sánh `sender.id` để phân biệt tin gửi/nhận.
+Xem [hướng dẫn frontend](webchat/web/README.md) để chạy kiểm thử, xem giới hạn phạm vi và đổi sang backend thật tuần 14.
 
 ## Xem Contract API
 
