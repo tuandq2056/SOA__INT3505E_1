@@ -86,10 +86,12 @@ export function AuthPage() {
     <main className="auth-main">
       <section className="auth-form-side" aria-labelledby="auth-heading">
         <div className="auth-form-inner">
-          <span className="welcome-icon"><Icon name={isRegister ? 'sparkles' : 'plane'} size={32} /></span>
-          <span className="eyebrow form-eyebrow">KHÔNG GIAN TRÒ CHUYỆN CỦA BẠN</span>
+          {isRegister && <>
+            <span className="welcome-icon"><Icon name="sparkles" size={32} /></span>
+            <span className="eyebrow form-eyebrow">KHÔNG GIAN TRÒ CHUYỆN CỦA BẠN</span>
+          </>}
           <h1 id="auth-heading">{isRegister ? 'Một khởi đầu mới.' : 'Rất vui được gặp lại.'}</h1>
-          <p className="auth-description">{isRegister ? 'Tạo tài khoản và bắt đầu câu chuyện của bạn.' : 'Đăng nhập để tiếp tục những câu chuyện của bạn.'}</p>
+          {isRegister && <p className="auth-description">Tạo tài khoản và bắt đầu câu chuyện của bạn.</p>}
           <div className="auth-tabs" role="navigation" aria-label="Tài khoản">
             <a href="#/login" className={!isRegister ? 'active' : ''} aria-current={!isRegister ? 'page' : undefined} onClick={event => { if (busy) event.preventDefault(); }}>Đăng nhập</a>
             <a href="#/register" className={isRegister ? 'active' : ''} aria-current={isRegister ? 'page' : undefined} onClick={event => { if (busy) event.preventDefault(); }}>Đăng ký</a>
@@ -111,7 +113,7 @@ export function AuthPage() {
             <button className="primary-button auth-submit" type="submit" disabled={busy}>{busy ? <><span className="spinner" />{isRegister ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…'}</> : isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
           </form>
           <p className="auth-switch">{isRegister ? 'Bạn đã có tài khoản?' : 'Bạn mới đến WebChat?'} <a href={isRegister ? '#/login' : '#/register'} onClick={event => { if (busy) event.preventDefault(); }}>{isRegister ? 'Đăng nhập' : 'Tạo tài khoản'}</a></p>
-          <div className="auth-reassurance"><Icon name="shield" size={17} /><span>Cuộc trò chuyện của bạn, không gian của bạn.</span></div>
+          {isRegister && <div className="auth-reassurance"><Icon name="shield" size={17} /><span>Cuộc trò chuyện của bạn, không gian của bạn.</span></div>}
         </div>
       </section>
       <ConversationIllustration />
