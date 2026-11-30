@@ -37,9 +37,16 @@ Các thư mục `webchat/identity`, `webchat/social`, `webchat/chat` và
 
 ## Chạy frontend tuần 13
 
-Trong `webchat/web/`, chạy `npm.cmd ci` và sao chép `.env.example` thành `.env`.
-Mở hai terminal: `npm.cmd run mock` để bật Prism tại `http://localhost:4010` và
-`npm.cmd run dev` để bật frontend tại `http://127.0.0.1:5173`. Trên Linux/macOS dùng `npm`.
+Từ thư mục gốc repo, cài dependencies và tạo cấu hình frontend:
+
+```powershell
+npm.cmd --prefix webchat/web ci
+Copy-Item webchat/web/.env.example webchat/web/.env
+```
+
+Mở hai terminal tại gốc repo: `npm.cmd --prefix webchat/web run mock` để bật Prism tại
+`http://localhost:4010` và `npm.cmd --prefix webchat/web run dev` để bật frontend tại
+`http://127.0.0.1:5173`. Trên Linux/macOS dùng `npm` thay cho `npm.cmd`.
 
 Đăng nhập demo bằng `long` / `example123`. Prism trả dữ liệu mẫu cố định, không lưu tài khoản mới.
 Frontend lấy danh tính từ `/api/v1/users/me` và so sánh `sender.id` để phân biệt tin gửi/nhận.

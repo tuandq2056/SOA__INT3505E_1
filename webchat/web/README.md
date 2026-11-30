@@ -4,27 +4,32 @@ Frontend React + TypeScript + Vite, giao diện tiếng Việt theo phong cách 
 
 ## Chạy trên Prism
 
-Cần Node.js 22.12+ và npm. Tại thư mục `webchat/web/`:
+Cần Node.js 22.12+ và npm. Các lệnh dưới đây chạy từ **thư mục gốc repo**
+`SOA__INT2505E_1` (nơi có thư mục `webchat/`):
 
 ```powershell
-npm.cmd ci
-Copy-Item .env.example .env
+npm.cmd --prefix webchat/web ci
+Copy-Item webchat/web/.env.example webchat/web/.env
 ```
 
-Mở hai terminal trong cùng thư mục:
+Mở hai terminal tại thư mục gốc repo:
 
 ```powershell
 # Terminal 1: Prism đọc trực tiếp hợp đồng trong repo.
-npm.cmd run mock
+npm.cmd --prefix webchat/web run mock
 ```
 
 ```powershell
 # Terminal 2: frontend.
-npm.cmd run dev
+npm.cmd --prefix webchat/web run dev
 ```
 
 Mở <http://127.0.0.1:5173>. API mặc định là `http://localhost:4010`.
-Trên Linux/macOS có thể dùng `npm` thay cho `npm.cmd` và `cp .env.example .env`.
+Trên Linux/macOS có thể dùng `npm` thay cho `npm.cmd` và `cp webchat/web/.env.example webchat/web/.env`.
+
+Nếu terminal đã ở `webchat/web/`, dùng `npm.cmd ci`, `Copy-Item .env.example .env`,
+`npm.cmd run mock` và `npm.cmd run dev` như bình thường. Lỗi `npm ci` báo thiếu lockfile
+kèm `Copy-Item` không tìm thấy `.env.example` thường do chạy nhầm tại gốc repo mà chưa dùng `--prefix`.
 
 Tài khoản demo: **`long` / `example123`**. Đăng nhập xong, chọn hội thoại `lam` nếu đang dùng màn hình nhỏ. Lịch sử mẫu có hai tin của Long ở bên phải và một tin của Lâm ở bên trái.
 
@@ -45,7 +50,7 @@ Các phần kết bạn, gửi/nhận qua WebSocket, cập nhật mốc đọc v
 
 ## Chuyển sang backend thật — tuần 14
 
-Sửa `.env`, rồi khởi động lại Vite:
+Sửa `webchat/web/.env`, rồi khởi động lại Vite:
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8080
@@ -61,9 +66,9 @@ Trong chế độ `mock`, request lấy lịch sử gửi `Prefer: example=ident
 ## Kiểm tra
 
 ```powershell
-npm.cmd run build       # TypeScript + production bundle trong dist/
-npm.cmd test            # API, session và vòng đời AuthProvider
-npm.cmd run test:e2e    # Chrome desktop/mobile, Prism + Vite thật
+npm.cmd --prefix webchat/web run build       # TypeScript + production bundle trong webchat/web/dist/
+npm.cmd --prefix webchat/web test            # API, session và vòng đời AuthProvider
+npm.cmd --prefix webchat/web run test:e2e    # Chrome desktop/mobile, Prism + Vite thật
 ```
 
 E2E sử dụng Google Chrome đã cài trên máy, tự bật Prism ở cổng 4010 và Vite ở cổng 5173. Để kết quả tái lập, tắt server đang chạy thủ công trước khi chạy E2E; khi `CI` được đặt, test yêu cầu các cổng còn trống. Những nhánh lỗi dùng Playwright route override; luồng thành công gọi Prism thật. Report HTML nằm trong `playwright-report/`; trace và ảnh lỗi trong `test-results/` (đã ignore).
