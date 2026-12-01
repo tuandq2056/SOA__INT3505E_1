@@ -756,6 +756,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          $ref: '#/components/responses/ChatInternalError'
         '503':
           $ref: '#/components/responses/ChatServiceUnavailable'
 
@@ -797,6 +799,8 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
           $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ChatInternalError'
         '503':
           $ref: '#/components/responses/ChatServiceUnavailable'
 
@@ -1213,6 +1217,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ChatInternalError:
+      description: INTERNAL_ERROR (unexpected Chat service error)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     ChatServiceUnavailable:
       description: SOCIAL_UNAVAILABLE or CHAT_UNAVAILABLE
       content:
@@ -1331,6 +1340,7 @@ components:
         - SUMMARY_UNAVAILABLE
         - SOCIAL_UNAVAILABLE
         - CHAT_UNAVAILABLE
+        - INTERNAL_ERROR
         - IDENTITY_UNAVAILABLE
         - SERVICE_FORBIDDEN
         - INVALID_FRAME

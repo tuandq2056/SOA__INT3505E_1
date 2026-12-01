@@ -2,7 +2,7 @@
 
 Chat xác nhận một lần gửi khi PostgreSQL đã commit tin, `seq` và bản ghi outbox trong cùng giao dịch. Nếu người dùng mất kết nối ngay sau commit, họ có thể gửi lại cùng khóa và nội dung để lấy đúng tin đã lưu. Đơn vị triển khai là thư mục [webchat/services/chat](../).
 
-Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Lịch sử REST, tìm kiếm, mốc đọc và tóm tắt là các hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
+Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử phân trang theo `seq`, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Tìm kiếm và tóm tắt là các hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
 
 ## Kiến trúc và quyền sở hữu dữ liệu
 
@@ -24,6 +24,7 @@ flowchart LR
 | `chat.messages` | UUID, phòng, người gửi, snapshot username, thời điểm UTC, `seq`, khóa client và nội dung đã lưu. Hai unique constraint bảo vệ thứ tự trong phòng và khóa idempotency của từng người. `attachment_id UNIQUE` bảo đảm một tệp chỉ gắn với một tin. |
 | `chat.attachments` | Người tải, phòng, loại, tên, MIME, kích thước, thời lượng audio, hạn dùng và khóa object. MinIO lưu bytes. Tin đã gắn giữ snapshot metadata để replay chính xác. |
 | `chat.outbox` | Mỗi message có một dòng tham chiếu. Worker lấy các dòng chưa đánh dấu theo thứ tự chèn. Chỉ mục riêng phục vụ truy vấn các dòng đang chờ. |
+| `chat.read_markers` | Mốc đọc riêng cho từng cặp `(conversation_id, user_id)`, mặc định logic là 0 khi chưa có dòng. |
 
 Các UUID người dùng và hội thoại đi qua API. Chat không truy vấn bảng của Identity hay Social. Cổng `PermissionReader` và `MessageStore` cho phép kiểm tra ca sử dụng độc lập với HTTP và cơ sở dữ liệu.
 
@@ -64,7 +65,7 @@ sequenceDiagram
 2. Khi gửi, Chat lấy `sender_id` từ phiên và hỏi Social qua `GET /internal/v1/conversations/{conversation_id}/members/{user_id}/permissions`. Token nội bộ có `sub=chat`, `aud=social-internal`. Dù đang subscribe, người vừa bị hủy kết bạn vẫn bị chặn gửi. Social timeout sau 1,5 giây, lỗi HTTP nội bộ hoặc phản hồi sai schema đều dừng thao tác trước bước ghi.
 3. Dưới isolation `READ COMMITTED`, Chat tạo dòng counter nếu thiếu và khóa dòng bằng `SELECT ... FOR UPDATE`. Sau khi lấy khóa, Chat tra `(conversation_id, sender_id, client_message_id)`. Vì vậy hai retry sát nhau cũng nhìn thấy quyết định đã commit của nhau. Với khóa mới, `UPDATE ... SET last_seq=last_seq+1 RETURNING last_seq` cấp số. Các phòng khác có dòng khóa riêng. [Khóa dòng trong PostgreSQL](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS)
 4. ACK riêng và worker phát sự kiện đều phụ thuộc vào commit. Chúng có thể đến socket gửi theo hai thứ tự khác nhau. Client nối ACK theo `request_id`, gộp tin theo `message.id`, sắp xếp theo `seq`. Nếu socket mất trước ACK, lần thử tiếp giữ `client_message_id`, nội dung và dùng `request_id` mới.
-5. Worker đọc lại outbox khi khởi động và định kỳ mỗi 0,5 giây, đồng thời được đánh thức sau lần ghi mới. Nếu worker ngắt giữa phát và ghi `published_at`, sự kiện có thể đến lần hai. Dòng outbox đánh dấu đã phát tới các socket hiện có, không đại diện cho biên nhận đọc hay giao tận thiết bị offline. Việc bù tin offline đầy đủ cần endpoint lịch sử của hạng mục Chat REST.
+5. Worker đọc lại outbox khi khởi động và định kỳ mỗi 0,5 giây, đồng thời được đánh thức sau lần ghi mới. Nếu worker ngắt giữa phát và ghi `published_at`, sự kiện có thể đến lần hai. Dòng outbox đánh dấu đã phát tới các socket hiện có, không đại diện cho biên nhận đọc hay giao tận thiết bị offline. Sau khi kết nối lại, client dùng `latest_seq` trong `conversation.subscribed` làm `through_seq` để tải bù tới mốc đó.
 
 | Tình huống | Kết quả client |
 | --- | --- |
@@ -96,9 +97,10 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 | `app/application.py` | Hai cổng ra và ca sử dụng `send_message` thực hiện kiểm quyền trước lưu. |
 | `app/security.py` | Xác thực JWT người dùng, ký token Chat → Social và đọc quyền qua HTTP. |
 | `app/socket.py` | Vòng đời WebSocket, xác thực, subscribe/unsubscribe, định tuyến ACK, đăng ký phòng và fan-out. |
-| `app/postgres.py`, `app/schema.sql` | Migration, transaction ghi tin, replay, truy vấn counter, dựng Message và worker outbox. |
+| `app/postgres.py` | Transaction ghi tin, replay, truy vấn counter, dựng Message và worker outbox qua asyncpg. |
+| `app/models.py`, `migrations/versions/` | Model SQLAlchemy và các revision Alembic cho schema `chat`. |
 | `app/media.py` | Upload/download REST, kiểm tra metadata và adapter MinIO. |
-| `app/main.py` | Ghép adapter, pool DB/HTTP, vòng đời worker, readiness và chuyển lỗi REST về ErrorResponse. |
+| `app/main.py`, `app/error_handlers.py` | Factory `create_app()` ghép adapter, quản lý vòng đời worker và đăng ký handler toàn cục cho lỗi HTTP. |
 | `Dockerfile`, `requirements.txt` | Image chạy Chat và các target riêng cho test. Image chạy thật dùng user `chat`. |
 | `compose.yaml`, `.env.example`, `deploy/` | PostgreSQL, MinIO, migration, Chat và gateway Nginx. Dockerfile MinIO cài gói server từ Alpine. |
 | `compose.test.yaml`, `tests/test.env`, `tests/social.py`, `tests/helpers.py` | Stack kiểm thử biệt lập, JWT mẫu, fixture HTTP kiểm tra chữ ký token dịch vụ, client WebSocket và dữ liệu test. |
@@ -107,7 +109,7 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 
 ## Kiểm thử
 
-Ngày 01/12/2026, bộ kiểm thử trả `40 passed in 12.79s` trên Docker Desktop, gồm 12 unit, 2 integration, 15 contract và 11 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
+Ngày 01/12/2026, bộ kiểm thử trả `47 passed, 1 warning in 15.98s` trên Docker Desktop, gồm 14 unit, 3 integration, 15 contract và 15 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
 
 Từ gốc repo trên PowerShell, dùng Docker Desktop với Linux containers và Docker Compose v2. Project QA có database, volume MinIO và cổng gateway riêng. Bộ kiểm thử có tạo trigger lỗi có chủ đích trong database QA.
 
@@ -168,14 +170,79 @@ const send = () => emit("message.send", {
 
 ## Triển khai
 
+### Migration có phiên bản
+
+Compose chạy `alembic upgrade head` trước khi khởi động Chat. Revision đầu tiên `0001_chat_baseline` tạo bảng trên database mới hoặc tiếp nhận các bảng do `app/schema.sql` ở bản cũ tạo, giữ dữ liệu tại chỗ. Bảng `chat.alembic_version` lưu revision hiện tại. Chuỗi thay đổi nằm trong `migrations/versions/`.
+
+Từ thư mục `webchat/services/chat`, cài `requirements.txt` và đặt `DATABASE_URL` trỏ tới database phát triển để dùng các lệnh sau.
+
+```bash
+python -m alembic history       # Liệt kê các revision trong mã nguồn
+python -m alembic current       # Xem revision đã áp dụng cho database
+python -m alembic upgrade head  # Áp dụng các revision còn thiếu
+```
+
+Khi thay đổi cấu trúc bảng, sửa model trong `app/models.py`, chạy `python -m alembic revision --autogenerate -m "mo ta thay doi"`, kiểm tra cả `upgrade()` và `downgrade()` rồi commit file mới. Dùng `python -m alembic check` sau khi nâng cấp để kiểm tra khác biệt Alembic phát hiện giữa database và model. Lệnh `downgrade base` sẽ xóa các bảng và dữ liệu Chat, kể cả dữ liệu từ bản cũ.
+
+### Chạy dịch vụ
+
 Compose trên phục vụ demo một máy và chỉ bind gateway vào loopback. Khi tích hợp vào hạ tầng chung, build target `runtime`, dùng tài khoản DB có quyền trên schema `chat`, chạy migration một lần rồi chạy một replica, một worker. Cấp bucket riêng cùng credential đọc/ghi cho Chat. Bucket có thể được tạo trước, hoặc adapter sẽ tạo trong lần ghi đầu nếu credential được cấp quyền.
 
 Ví dụ sau chạy từ `webchat/services/chat` trên máy Docker đã có network nội bộ `webchat`, PostgreSQL, MinIO, Social và gateway chung. Tạo file môi trường triển khai riêng ở ngoài repo, gồm `DATABASE_URL`, ba biến `CHAT_*JWT*`, `SOCIAL_BASE_URL`, `MINIO_ENDPOINT` (host:port), `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` và `MINIO_TLS=true` khi endpoint S3 dùng HTTPS. Dùng credential có quyền DDL cho bước migration và credential DML cho tiến trình Chat nếu hạ tầng phân quyền riêng.
 
 ```bash
 docker build --target runtime -t webchat/chat:send-v1 .
-docker run --rm --network webchat --env-file /etc/webchat/chat-migrate.env webchat/chat:send-v1 python -m app.postgres
+docker run --rm --network webchat --env-file /etc/webchat/chat-migrate.env webchat/chat:send-v1 alembic upgrade head
 docker run -d --name chat --restart unless-stopped --network webchat --env-file /etc/webchat/chat.env webchat/chat:send-v1
 ```
 
-Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header Upgrade, cùng hai route attachments đến `chat:8000`. Mẫu route nằm ở `deploy/nginx.conf`. Dùng WSS/HTTPS cho trình duyệt, kiểm tra `/health/ready` rồi gửi thử bằng hai tài khoản thực. Readiness xác nhận kết nối DB và sự hiện diện của outbox. Kiểm tra Social qua subscribe/send và MinIO qua upload/download. Nhiều replica sẽ cần cơ chế fan-out liên tiến trình vì danh sách socket của bản này nằm trong RAM một tiến trình.
+Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header Upgrade, cùng các route attachments, messages và read-state đến `chat:8000`. Mẫu route nằm ở `deploy/nginx.conf`. Dùng WSS/HTTPS cho trình duyệt, kiểm tra `/health/ready` rồi gửi thử bằng hai tài khoản thực. Readiness xác nhận kết nối DB và sự hiện diện của outbox. Kiểm tra Social qua subscribe/send và MinIO qua upload/download. Nhiều replica sẽ cần cơ chế fan-out liên tiến trình vì danh sách socket của bản này nằm trong RAM một tiến trình.
+
+## Phân trang lịch sử theo seq
+
+`GET /api/v1/conversations/{conversation_id}/messages` yêu cầu Bearer JWT và quyền `can_read`. Phản hồi gồm `items` và `has_more`. `limit` mặc định 30, nhận từ 1 đến 100. Dùng `seq` của phần tử cuối trong `items` làm cursor cho trang kế tiếp.
+
+| Mục đích | Query ví dụ | Thứ tự và giới hạn |
+| --- | --- | --- |
+| Mở phòng | `?limit=30` | 30 tin mới nhất, `seq` giảm dần. |
+| Lướt lên | `?before_seq=42&limit=30` | Các tin có `seq < 42`, giảm dần. |
+| Bù tin sau khi kết nối lại | `?after_seq=40&through_seq=45&limit=2` | Trả 41, 42 nếu có. Tiếp tục với `after_seq=42`, giữ nguyên `through_seq=45` đến khi `has_more=false`. |
+
+`has_more` cho biết còn tin trong chiều và khoảng đang hỏi. `after_seq=45&through_seq=45` trả trang rỗng. Kết hợp hai chiều, dùng `through_seq` một mình hoặc đặt `through_seq < after_seq` trả HTTP 422 với `error.code = "INVALID_RANGE"`. [Triển khai](../app/history.py) · [Kiểm thử qua gateway](../tests/e2e/test_history.py)
+
+## Mốc đọc khi dùng nhiều trình duyệt
+
+`GET` và `PUT /api/v1/conversations/{conversation_id}/read-state` đều xác thực Bearer JWT và kiểm tra quyền `can_read` với Social. Chat lấy người đọc từ JWT. Mỗi thành viên có mốc riêng trong phòng, dùng chung cho các thiết bị của họ. Người có quyền đọc vẫn đánh dấu được tin đã đọc khi `can_send=false`.
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `last_read_seq` | Số thứ tự cao nhất người dùng đã đánh dấu đọc. Mặc định bằng 0. |
+| `latest_seq` | Số thứ tự tin mới nhất đã commit trong phòng, gồm mọi loại tin và mọi người gửi. Phòng trống trả 0. |
+| `unread_text_count` | Số tin có `seq > last_read_seq`, `content.type = "text"` và người gửi khác người đang gọi API. |
+
+GET đọc cả ba giá trị trong một câu SQL để chúng phản ánh cùng một thời điểm. PUT nhận JSON `{"through_seq":45}` và trả đủ ba trường sau cập nhật. Revision `0002_read_markers` thêm bảng có khóa chính `(conversation_id, user_id)`. PUT chỉ ghi khi bộ đếm phòng đã đạt `through_seq`. Nếu dòng mốc đã tồn tại, PostgreSQL thực hiện `ON CONFLICT DO UPDATE` với `GREATEST(last_read_seq, EXCLUDED.last_read_seq)`. Hai trình duyệt cập nhật cùng lúc vì vậy đều giữ được mốc lớn nhất. Khi giá trị yêu cầu vượt tin cuối, Chat trả HTTP 422 với `error.code = "READ_AHEAD"` và giữ mốc cũ. [Endpoint](../app/read_state.py) · [Truy vấn PostgreSQL](../app/postgres.py) · [Migration](../migrations/versions/0002_read_markers.py)
+
+### Thử trong Postman
+
+Tạo **HTTP Request**, chọn **Authorization → Bearer Token** và dán access token của thành viên trong phòng. Dùng URL `http://127.0.0.1:8080/api/v1/conversations/<conversation_id>/read-state` qua gateway demo, hoặc cổng `8000` khi đã build phiên bản mới và mở trực tiếp FastAPI.
+
+| Thao tác trên phòng có `latest_seq = 49` | Kết quả |
+| --- | --- |
+| GET với tài khoản chưa đánh dấu đọc | HTTP 200, `last_read_seq = 0`. |
+| PUT, **Body → raw → JSON**, gửi `{"through_seq":45}` | HTTP 200, `last_read_seq = 45`. |
+| PUT cùng tài khoản, gửi `{"through_seq":40}` | HTTP 200, `last_read_seq = 45`. |
+| PUT cùng tài khoản, gửi `{"through_seq":50}` | HTTP 422, `READ_AHEAD`. GET lại vẫn trả mốc 45. |
+
+Nếu phòng demo chỉ có hai tin, thử lần lượt 2, 1 và 3. Mốc sau hai lần PUT đầu bằng 2, lần thứ ba trả `READ_AHEAD`.
+
+### Kiểm thử tự động
+
+Test qua Nginx dùng PostgreSQL thật và tạo phòng riêng với 49 tin. Với người đọc A, các tin 1–45 và 49 là text của B, tin 46 là text của A, tin 47 là file và tin 48 là audio của B. GET ban đầu đếm 46 tin. Sau khi đọc đến 45, chỉ tin 49 còn được đếm. Test còn gửi các PUT song song từ cùng tài khoản B, kiểm tra mốc cuối của B bằng 49 và mốc của A vẫn bằng 45. Các ca khác kiểm tra phòng trống, yêu cầu lặp, thiếu token, thiếu quyền và body không hợp lệ. [Bộ test read-state](../tests/e2e/test_read_state.py)
+
+Từ thư mục `webchat/services/chat`, chạy bộ test mốc đọc trong project Docker QA riêng.
+
+```powershell
+$qa = @('--env-file', 'tests/test.env', '-p', 'chat-readstate-qa', '-f', 'compose.yaml', '-f', 'compose.test.yaml')
+docker compose @qa run --build --rm tests python -m pytest -q tests/e2e/test_read_state.py
+docker compose @qa down
+```

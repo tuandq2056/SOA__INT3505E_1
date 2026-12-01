@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 from datetime import timezone
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +8,17 @@ from uuid import uuid4
 import asyncpg
 
 from .domain import ChatError, Media, Send, User
+
+
+READ_STATE_SQL = """
+    SELECT marker.last_read_seq,
+           COALESCE((SELECT last_seq FROM chat.conversation_counter WHERE conversation_id = $1), 0) AS latest_seq,
+           (SELECT count(*) FROM chat.messages
+            WHERE conversation_id = $1 AND seq > marker.last_read_seq
+              AND sender_id <> $2 AND content->>'type' = 'text') AS unread_text_count
+    FROM (SELECT COALESCE((SELECT last_read_seq FROM chat.read_markers
+                           WHERE conversation_id = $1 AND user_id = $2), 0) AS last_read_seq) AS marker
+"""
 
 
 def utc(value):
@@ -36,6 +46,44 @@ class Postgres:
 
     async def latest(self, room):
         return await self.pool.fetchval("SELECT last_seq FROM chat.conversation_counter WHERE conversation_id=$1", room) or 0
+
+    async def message_page(self, room, limit, before_seq, after_seq, through_seq):
+        query = "SELECT * FROM chat.messages WHERE conversation_id = $1"
+        args = [room, limit + 1]
+        if after_seq is not None:
+            query += " AND seq > $3"
+            args.append(after_seq)
+            if through_seq is not None:
+                query += " AND seq <= $4"
+                args.append(through_seq)
+            query += " ORDER BY seq ASC"
+        else:
+            if before_seq is not None:
+                query += " AND seq < $3"
+                args.append(before_seq)
+            query += " ORDER BY seq DESC"
+        rows = await self.pool.fetch(query + " LIMIT $2", *args)
+        return {"items": [message(row) for row in rows[:limit]], "has_more": len(rows) > limit}
+
+    async def read_state(self, room, user_id):
+        return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
+
+    async def advance_read_state(self, room, user_id, through_seq):
+        # Zero is already covered by every marker, including the default in an empty room.
+        if through_seq == 0:
+            return await self.read_state(room, user_id)
+        async with self.pool.acquire() as db, db.transaction():
+            updated = await db.fetchval("""
+                INSERT INTO chat.read_markers AS marker (conversation_id, user_id, last_read_seq)
+                SELECT conversation_id, $2, $3::bigint FROM chat.conversation_counter
+                WHERE conversation_id = $1 AND last_seq >= $3
+                ON CONFLICT (conversation_id, user_id) DO UPDATE
+                    SET last_read_seq = GREATEST(marker.last_read_seq, EXCLUDED.last_read_seq)
+                RETURNING last_read_seq
+            """, room, user_id, through_seq)
+            if updated is None:
+                raise ChatError("READ_AHEAD", 422, "through_seq exceeds latest_seq.")
+            return dict(await db.fetchrow(READ_STATE_SQL, room, user_id))
 
     async def save(self, user: User, command: Send):
         room = command.conversation_id
@@ -108,12 +156,11 @@ async def relay(store, publish, wake):
 
 
 async def migrate():
-    db = await asyncpg.connect(os.environ["DATABASE_URL"])
-    try:
-        async with db.transaction():
-            await db.execute(Path(__file__).with_name("schema.sql").read_text())
-    finally:
-        await db.close()
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    await asyncio.to_thread(command.upgrade, config, "head")
 
 
 if __name__ == "__main__":

@@ -668,6 +668,7 @@ channels:
                 - SUMMARY_UNAVAILABLE
                 - SOCIAL_UNAVAILABLE
                 - CHAT_UNAVAILABLE
+                - INTERNAL_ERROR
                 - IDENTITY_UNAVAILABLE
                 - SERVICE_FORBIDDEN
                 - INVALID_FRAME
@@ -1387,6 +1388,7 @@ components:
               - SUMMARY_UNAVAILABLE
               - SOCIAL_UNAVAILABLE
               - CHAT_UNAVAILABLE
+              - INTERNAL_ERROR
               - IDENTITY_UNAVAILABLE
               - SERVICE_FORBIDDEN
               - INVALID_FRAME
