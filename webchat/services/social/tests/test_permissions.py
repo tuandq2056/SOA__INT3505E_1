@@ -5,10 +5,9 @@ import pytest
 
 from tests.helpers import API, check_error, get_permissions, make_friends, new_person, open_direct_chat
 
-todo_15 = pytest.mark.xfail(reason="TODO #15 SOC6 (cần #10, #12)", strict=True)
+todo_11 = pytest.mark.xfail(reason="TODO #11 SOC2 (DELETE /friends/{id})", strict=True)
 
 
-@todo_15
 def test_friends_can_read_and_send():
     long = new_person()
     lam = new_person()
@@ -21,7 +20,6 @@ def test_friends_can_read_and_send():
         assert response.json() == {"can_read": True, "can_send": True}
 
 
-@todo_15
 def test_outsider_and_missing_chat_both_get_404():
     long = new_person()
     lam = new_person()
@@ -33,7 +31,7 @@ def test_outsider_and_missing_chat_both_get_404():
     check_error(get_permissions(str(uuid.uuid4()), long), 404, "CONVERSATION_NOT_FOUND")
 
 
-@todo_15
+@todo_11
 def test_after_unfriend_can_read_but_not_send():
     long = new_person()
     lam = new_person()

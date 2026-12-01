@@ -199,6 +199,30 @@ class Postgres:
             high,
         )
 
+    async def get_permissions(self, conversation_id, user_id):
+        row = await self.pool.fetchrow(
+            """
+            SELECT c.type,
+                   EXISTS (
+                       SELECT 1 FROM social.friendships f
+                       WHERE f.user_low = dc.user_low AND f.user_high = dc.user_high
+                   ) AS still_friends
+            FROM social.conversations c
+            JOIN social.conversation_members m
+              ON m.conversation_id = c.id AND m.user_id = $2
+            LEFT JOIN social.direct_conversations dc
+              ON dc.conversation_id = c.id
+            WHERE c.id = $1
+            """,
+            conversation_id,
+            user_id,
+        )
+        if row is None:
+            return None
+        if row["type"] == "group":
+            return {"can_read": True, "can_send": True}
+        return {"can_read": True, "can_send": bool(row["still_friends"])}
+
 
 async def migrate():
     app_folder = os.path.dirname(__file__)

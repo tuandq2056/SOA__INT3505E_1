@@ -1,0 +1,466 @@
+{
+  "info": {
+    "_postman_id": "b2c3d4e5-f6a7-4b2c-9d3e-4f5a6b7c8d9e",
+    "name": "02_social",
+    "description": "Social service API tests: friend requests, friendship states, and direct conversations",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "02.01 - Send Friend Request (User A -> User B)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test(\"FriendRequest saved with pending status\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.id).to.be.a('string').and.not.empty;",
+              "    pm.expect(json.status).to.eql('pending');",
+              "    pm.expect(json.sender.id).to.eql(pm.environment.get('user_a_id'));",
+              "    pm.expect(json.recipient.id).to.eql(pm.environment.get('user_b_id'));",
+              "    pm.environment.set('friend_request_ab_id', json.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_b_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.02 - Replay Same Friend Request (Idempotent 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Returns existing pending request id\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.id).to.eql(pm.environment.get('friend_request_ab_id'));",
+              "    pm.expect(json.status).to.eql('pending');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_b_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.03 - Reverse Friend Request Conflict (User B -> User A)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 409 Conflict\", function () {",
+              "    pm.response.to.have.status(409);",
+              "});",
+              "pm.test(\"Error code is INCOMING_REQUEST_EXISTS with related_id\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.error.code).to.eql('INCOMING_REQUEST_EXISTS');",
+              "    pm.expect(json.error.related_id).to.eql(pm.environment.get('friend_request_ab_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_a_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.04 - List Incoming Friend Requests (User B)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Incoming list contains request from User A\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items).to.be.an('array');",
+              "    var ids = json.items.map(function (i) { return i.id; });",
+              "    pm.expect(ids).to.include(pm.environment.get('friend_request_ab_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests?direction=incoming&status=pending&limit=30",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"],
+          "query": [
+            { "key": "direction", "value": "incoming" },
+            { "key": "status", "value": "pending" },
+            { "key": "limit", "value": "30" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.05 - List Outgoing Friend Requests (User A)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Outgoing list contains request to User B\", function () {",
+              "    var json = pm.response.json();",
+              "    var ids = json.items.map(function (i) { return i.id; });",
+              "    pm.expect(ids).to.include(pm.environment.get('friend_request_ab_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests?direction=outgoing&status=pending&limit=30",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"],
+          "query": [
+            { "key": "direction", "value": "outgoing" },
+            { "key": "status", "value": "pending" },
+            { "key": "limit", "value": "30" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.06 - Accept Friend Request (User B)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Request status becomes accepted\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.status).to.eql('accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"accepted\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests/{{friend_request_ab_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests", "{{friend_request_ab_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.07 - Duplicate Friend Request When Already Friends (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 409 Conflict\", function () {",
+              "    pm.response.to.have.status(409);",
+              "});",
+              "pm.test(\"Error code is ALREADY_FRIENDS\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('ALREADY_FRIENDS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_b_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.08 - Self Friend Request Rejected (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is SELF_INVITE\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('SELF_INVITE');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_a_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.09 - Open Direct Conversation Without Friendship Rejected (403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 403 Forbidden\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Error code is FRIENDSHIP_REQUIRED\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('FRIENDSHIP_REQUIRED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/direct/{{user_c_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "direct", "{{user_c_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.10 - Open Direct Conversation (User A -> User B, 201)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created (or 200 if reopened)\", function () {",
+              "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+              "});",
+              "pm.test(\"Direct conversation returned with peer User B\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.type).to.eql('direct');",
+              "    pm.expect(json.peer.id).to.eql(pm.environment.get('user_b_id'));",
+              "    pm.environment.set('direct_conversation_id', json.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/direct/{{user_b_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "direct", "{{user_b_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.11 - Open Direct Conversation Symmetric Idempotent (User B -> User A, 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Returns exact same conversation id with peer User A\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.id).to.eql(pm.environment.get('direct_conversation_id'));",
+              "    pm.expect(json.peer.id).to.eql(pm.environment.get('user_a_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/direct/{{user_a_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "direct", "{{user_a_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.12 - Send Friend Request (User A -> User C)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.environment.set('friend_request_ac_id', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_c_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.13 - Cancel Friend Request (User A)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK and status is cancelled\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().status).to.eql('cancelled');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"cancelled\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests/{{friend_request_ac_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests", "{{friend_request_ac_id}}"]
+        }
+      }
+    }
+  ]
+}

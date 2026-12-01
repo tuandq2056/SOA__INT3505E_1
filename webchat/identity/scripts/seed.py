@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotent seed script for Identity service demo accounts (Week 13)."""
+"""Idempotent seed script for Identity service accounts using outbound adapters."""
 
 from __future__ import annotations
 
@@ -15,9 +15,10 @@ SERVICE_ROOT = Path(__file__).resolve().parent.parent
 if str(SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVICE_ROOT))
 
+from app.adapters.outbound.postgres_repository import PostgresUserRepository  # noqa: E402
+from app.adapters.outbound.security_adapter import Pbkdf2PasswordHasher  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import Base, create_engine_and_sessionmaker  # noqa: E402
-from app.domain.security import hash_password  # noqa: E402
 from app.models import UserModel  # noqa: E402
 
 DEMO_ACCOUNTS: tuple[tuple[str, str], ...] = (
@@ -31,6 +32,9 @@ DEMO_ACCOUNTS: tuple[tuple[str, str], ...] = (
 async def seed_demo_users() -> tuple[int, int]:
     settings = get_settings()
     demo_password = os.getenv("IDENTITY_SEED_PASSWORD", "example123")
+    seed_test_users = os.getenv("IDENTITY_SEED_TEST_USERS", "false").lower() == "true"
+    test_password = os.getenv("IDENTITY_TEST_PASSWORD", "123")
+    hasher = Pbkdf2PasswordHasher()
     engine, session_factory = create_engine_and_sessionmaker(settings.database_url)
 
     created = 0
@@ -40,6 +44,7 @@ async def seed_demo_users() -> tuple[int, int]:
             await conn.run_sync(Base.metadata.create_all)
 
         async with session_factory() as session:
+            demo_hash = hasher.hash_password(demo_password)
             for user_id, username in DEMO_ACCOUNTS:
                 existing = (
                     await session.execute(
@@ -53,11 +58,23 @@ async def seed_demo_users() -> tuple[int, int]:
                     UserModel(
                         id=user_id,
                         username=username,
-                        password_hash=hash_password(demo_password),
+                        password_hash=demo_hash,
                     )
                 )
                 created += 1
             await session.commit()
+
+        if seed_test_users:
+            async with session_factory() as session:
+                repo = PostgresUserRepository(session)
+                test_hash = hasher.hash_password(test_password)
+                for idx in range(1, 11):
+                    uname = f"test{idx}"
+                    if await repo.get_by_username(uname) is not None:
+                        skipped += 1
+                        continue
+                    await repo.create_user(username=uname, password_hash=test_hash)
+                    created += 1
     finally:
         await engine.dispose()
 

@@ -41,6 +41,20 @@ services:
       timeout: 5s
       retries: 10
 
+  minio:
+    build:
+      context: ./services/chat/deploy/minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-webchat_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-webchat_minio_secret}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   identity:
     build:
       context: ./identity
@@ -48,23 +62,28 @@ services:
       DATABASE_URL: postgresql+asyncpg://identity:${POSTGRES_PASSWORD:-webchat_dev_password}@identity-db:5432/identity
       JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
       SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      JWT_ISSUER: ${JWT_ISSUER:-webchat-identity}
       GOOGLE_OAUTH_ENABLED: "false"
     depends_on:
       identity-db:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz')\""]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   social:
     build:
-      context: ./social
+      context: ./services/social
+      target: runtime
+    command: ["sh", "-c", "python -m app.postgres && exec uvicorn app.main:app --host 0.0.0.0 --port 8002"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://social:${POSTGRES_PASSWORD:-webchat_dev_password}@social-db:5432/social
-      JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
-      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      DATABASE_URL: postgresql://social:${POSTGRES_PASSWORD:-webchat_dev_password}@social-db:5432/social
+      SOCIAL_JWT_ISSUER: ${JWT_ISSUER:-webchat-identity}
+      SOCIAL_USER_JWT_KEY: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
+      SOCIAL_INTERNAL_JWT_KEY: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      IDENTITY_INTERNAL_JWT_KEY: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
       IDENTITY_BASE_URL: http://identity:8001
     depends_on:
       social-db:
@@ -72,35 +91,43 @@ services:
       identity:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz')\""]
-      interval: 10s
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health/ready')\""]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   chat:
     build:
-      context: ./chat
+      context: ./services/chat
+      target: runtime
+    command: ["sh", "-c", "python -m app.postgres && exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8003 --workers 1 --ws-max-size 32768"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://chat:${POSTGRES_PASSWORD:-webchat_dev_password}@chat-db:5432/chat
-      JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
-      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      DATABASE_URL: postgresql://chat:${POSTGRES_PASSWORD:-webchat_dev_password}@chat-db:5432/chat
+      CHAT_JWT_ISSUER: ${JWT_ISSUER:-webchat-identity}
+      CHAT_USER_JWT_KEY: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
+      CHAT_SERVICE_JWT_KEY: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
       SOCIAL_BASE_URL: http://social:8002
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-webchat_minio}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-webchat_minio_secret}
     depends_on:
       chat-db:
+        condition: service_healthy
+      minio:
         condition: service_healthy
       social:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/healthz')\""]
-      interval: 10s
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health/ready')\""]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   gateway:
     build:
       context: ./gateway
     ports:
-      - "8080:8080"
+      - "${GATEWAY_PORT:-8080}:8080"
     depends_on:
       identity:
         condition: service_healthy
@@ -110,11 +137,12 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
 volumes:
   identity_db_data:
   social_db_data:
   chat_db_data:
+  minio_data:

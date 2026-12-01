@@ -11,6 +11,7 @@ from .domain import (
     GroupCreate,
     SocialError,
     User,
+    conversation_not_found,
     decode_cursor,
     encode_cursor,
     todo,
@@ -30,7 +31,10 @@ async def internal_get_permissions(
     user_id: UUID,
     caller_service: str = Depends(chat_service),
 ):
-    raise todo("#15 SOC6")
+    permissions = await request.app.state.store.get_permissions(conversation_id, user_id)
+    if permissions is None:
+        raise conversation_not_found()
+    return permissions
 
 
 @public.post("/friend-requests")

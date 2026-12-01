@@ -12,8 +12,11 @@ KEEP_STACK="${KEEP_STACK:-0}"
 ENV_FILE="${ENV_FILE:-apitest/environments/webchat.local.postman_environment.json}"
 STARTED_COMPOSE=0
 
+WORK_ENV=""
+
 cleanup() {
   local exit_code=$?
+  [ -n "$WORK_ENV" ] && rm -f "$WORK_ENV"
   if [ "$exit_code" -ne 0 ] && [ -f docker-compose.yml ] && command -v docker >/dev/null 2>&1; then
     "${COMPOSE[@]}" ps >&2 || true
     "${COMPOSE[@]}" logs --tail=80 >&2 || true
@@ -45,16 +48,19 @@ wait_for_service() {
   return 1
 }
 
-if [ "$START_COMPOSE" = "1" ] || { [ "$START_COMPOSE" = "auto" ] && ! check_health "http://localhost:8080/healthz"; }; then
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+RUN_FULL_E2E="${RUN_FULL_E2E:-0}"
+
+if [ "$START_COMPOSE" = "1" ] || { [ "$START_COMPOSE" = "auto" ] && ! check_health "$BASE_URL/healthz"; }; then
   echo "Starting docker compose stack..."
   "${COMPOSE[@]}" up -d --build
   STARTED_COMPOSE=1
 fi
 
-wait_for_service "http://localhost:8080/healthz" "gateway"
+wait_for_service "$BASE_URL/healthz" "gateway"
 
 # Verify Gateway blocks /internal/ routes
-internal_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/internal/v1/users/00000000-0000-4000-8000-000000000000)
+internal_code=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/internal/v1/users/00000000-0000-4000-8000-000000000000")
 if [ "$internal_code" != "404" ]; then
   echo "ERROR: Gateway exposed /internal/ route (expected 404, got $internal_code)" >&2
   exit 1
@@ -69,16 +75,26 @@ fi
 
 WORK_ENV="$(mktemp /tmp/webchat-newman-env-XXXXXX.json)"
 cp "$ENV_FILE" "$WORK_ENV"
-trap 'rm -f "$WORK_ENV"; cleanup' EXIT INT TERM
+node -e 'const fs=require("fs"),p=process.argv[1],u=process.argv[2];const e=JSON.parse(fs.readFileSync(p,"utf8"));e.values=e.values.map(v=>v.key==="base_url"?{...v,value:u}:v);fs.writeFileSync(p,JSON.stringify(e,null,2));' "$WORK_ENV" "$BASE_URL"
 
-for col in \
-  apitest/collections/01_auth.postman_collection.json \
-  apitest/collections/02_social.postman_collection.json \
-  apitest/collections/03_chat.postman_collection.json; do
+COLLECTIONS=(apitest/collections/01_auth.postman_collection.json)
+if [ "$RUN_FULL_E2E" = "1" ]; then
+  COLLECTIONS+=(
+    apitest/collections/02_social.postman_collection.json
+    apitest/collections/03_chat.postman_collection.json
+  )
+fi
+
+for col in "${COLLECTIONS[@]}"; do
   if [ -f "$col" ]; then
     echo ">>> Running Newman collection: $(basename "$col")"
     "${NEWMAN_CMD[@]}" "$col" -e "$WORK_ENV" --export-environment "$WORK_ENV" --bail
   fi
 done
+
+if [ "$RUN_FULL_E2E" = "1" ] && [ -f "apitest/ws/e2e_chat_flow.mjs" ]; then
+  echo ">>> Running full REST + WebSocket E2E flow"
+  BASE_URL="$BASE_URL" node apitest/ws/e2e_chat_flow.mjs
+fi
 
 echo "=== API integration checks passed ==="
