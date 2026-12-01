@@ -29,11 +29,16 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
     │   ├── openapi.yaml            # REST: Public API /api/v1 và Internal API /internal/v1
     │   ├── asyncapi.yaml           # WebSocket /ws/v1/chat
     │   └── asyncapi.bundled.yaml   # Bản bundle để mở trên AsyncAPI Studio
-    └── web/                       # React + TypeScript + Vite; xem web/README.md
+    ├── gateway/                    # Cấu hình Nginx API Gateway
+    ├── identity/                   # Identity Service (FastAPI + PostgreSQL + Alembic)
+    ├── services/
+    │   ├── chat/                   # Mã nguồn, kiểm thử và Docker Compose của Chat Service
+    │   └── social/                 # Khung Docker/requirements của Social Service
+    ├── web/                        # React + TypeScript + Vite; xem web/README.md
+    └── docker-compose.yml
 ```
 
-Các thư mục `webchat/identity`, `webchat/social`, `webchat/chat` và
-`docker-compose.yml` sẽ được thêm từ tuần 13.
+Sau mốc thiết kế tuần 12, Identity Service và hạ tầng Docker/Nginx đã được triển khai tại `webchat/identity` và `webchat/docker-compose.yml`; frontend tại `webchat/web`; luồng gửi tin WebSocket và đính kèm tại [`webchat/services/chat`](webchat/services/chat) (xem [báo cáo Chat Service](webchat/services/chat/docs/Chat_Service.md)).
 
 ## Chạy frontend tuần 13
 

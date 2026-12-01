@@ -1,0 +1,7 @@
+pytest==8.4.2
+pytest-asyncio==1.2.0
+PyYAML==6.0.3
+jsonschema[format]==4.25.1
+playwright==1.56.0
+pact-python==3.1.0
+schemathesis==4.6.2

@@ -1,0 +1,24 @@
+services:
+  social-test:
+    build:
+      context: .
+      target: social-fixture
+    command: ["uvicorn", "tests.social:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      CHAT_JWT_ISSUER: ${CHAT_JWT_ISSUER}
+      CHAT_SERVICE_JWT_KEY: ${CHAT_SERVICE_JWT_KEY}
+  tests:
+    build:
+      context: .
+      target: tests
+    environment:
+      DATABASE_URL: postgresql://chat:${POSTGRES_PASSWORD}@db/chat
+      CHAT_JWT_ISSUER: ${CHAT_JWT_ISSUER}
+      CHAT_USER_JWT_KEY: ${CHAT_USER_JWT_KEY}
+      CHAT_SERVICE_JWT_KEY: ${CHAT_SERVICE_JWT_KEY}
+      SOCIAL_BASE_URL: http://social-test:8001
+    volumes: [../../contracts:/contracts:ro]
+    depends_on:
+      gateway: {condition: service_started}
+      minio: {condition: service_healthy}
+      social-test: {condition: service_started}
