@@ -32,7 +32,6 @@ def run_at_same_time(task_a, task_b):
     return results
 
 
-@todo_10
 def test_invite_and_send_again():
     long = new_person()
     lam = new_person()
@@ -49,7 +48,6 @@ def test_invite_and_send_again():
     assert again.json()["id"] == invite["id"]
 
 
-@todo_10
 def test_reverse_invite_points_to_existing_one():
     long = new_person()
     lam = new_person()
@@ -59,7 +57,6 @@ def test_reverse_invite_points_to_existing_one():
     assert error["related_id"] == lam_invite["id"]
 
 
-@todo_10
 def test_two_people_invite_each_other_at_same_time():
     long = new_person()
     lam = new_person()

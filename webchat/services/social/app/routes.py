@@ -2,8 +2,9 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi.responses import JSONResponse
 
-from .domain import FriendRequestCreate, FriendRequestDecision, GroupCreate, User, todo
+from .domain import FriendRequestCreate, FriendRequestDecision, GroupCreate, SocialError, User, todo, unavailable
 from .security import chat_service, current_user
 
 public = APIRouter(prefix="/api/v1", tags=["Social"])
@@ -26,7 +27,35 @@ async def create_friend_request(
     body: FriendRequestCreate,
     caller: User = Depends(current_user),
 ):
-    raise todo("#10 SOC1")
+    store = request.app.state.store
+    identity = request.app.state.identity
+
+    if body.recipient_id == caller.id:
+        raise SocialError("SELF_INVITE", 422, "Không thể tự kết bạn với chính mình.")
+
+    recipient = await identity.find_user(body.recipient_id)
+    if recipient is None:
+        raise SocialError("USER_NOT_FOUND", 404, "Không tìm thấy người nhận.")
+
+    if await store.are_friends(caller.id, recipient.id):
+        raise SocialError("ALREADY_FRIENDS", 409, "Hai người đã là bạn.")
+
+    await store.save_user(caller)
+    await store.save_user(recipient)
+
+    new_id = await store.insert_friend_request(caller.id, recipient.id)
+    if new_id is not None:
+        invite = await store.get_friend_request(new_id)
+        return JSONResponse(invite, status_code=201)
+
+    pending = await store.get_pending_request(caller.id, recipient.id)
+    if pending is None:
+        raise unavailable()
+
+    if pending["sender"]["id"] == str(caller.id):
+        return pending
+
+    raise SocialError("INCOMING_REQUEST_EXISTS", 409, "Người này đã gửi lời mời cho bạn.", related_id=pending["id"])
 
 
 @public.get("/friend-requests")
