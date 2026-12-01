@@ -2,7 +2,7 @@
 
 Chat xác nhận một lần gửi khi PostgreSQL đã commit tin, `seq` và bản ghi outbox trong cùng giao dịch. Nếu người dùng mất kết nối ngay sau commit, họ có thể gửi lại cùng khóa và nội dung để lấy đúng tin đã lưu. Đơn vị triển khai là thư mục [webchat/services/chat](../).
 
-Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Lịch sử REST, tìm kiếm và tóm tắt là các hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
+Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử phân trang theo `seq`, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Tìm kiếm và tóm tắt là các hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
 
 ## Kiến trúc và quyền sở hữu dữ liệu
 
@@ -65,7 +65,7 @@ sequenceDiagram
 2. Khi gửi, Chat lấy `sender_id` từ phiên và hỏi Social qua `GET /internal/v1/conversations/{conversation_id}/members/{user_id}/permissions`. Token nội bộ có `sub=chat`, `aud=social-internal`. Dù đang subscribe, người vừa bị hủy kết bạn vẫn bị chặn gửi. Social timeout sau 1,5 giây, lỗi HTTP nội bộ hoặc phản hồi sai schema đều dừng thao tác trước bước ghi.
 3. Dưới isolation `READ COMMITTED`, Chat tạo dòng counter nếu thiếu và khóa dòng bằng `SELECT ... FOR UPDATE`. Sau khi lấy khóa, Chat tra `(conversation_id, sender_id, client_message_id)`. Vì vậy hai retry sát nhau cũng nhìn thấy quyết định đã commit của nhau. Với khóa mới, `UPDATE ... SET last_seq=last_seq+1 RETURNING last_seq` cấp số. Các phòng khác có dòng khóa riêng. [Khóa dòng trong PostgreSQL](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS)
 4. ACK riêng và worker phát sự kiện đều phụ thuộc vào commit. Chúng có thể đến socket gửi theo hai thứ tự khác nhau. Client nối ACK theo `request_id`, gộp tin theo `message.id`, sắp xếp theo `seq`. Nếu socket mất trước ACK, lần thử tiếp giữ `client_message_id`, nội dung và dùng `request_id` mới.
-5. Worker đọc lại outbox khi khởi động và định kỳ mỗi 0,5 giây, đồng thời được đánh thức sau lần ghi mới. Nếu worker ngắt giữa phát và ghi `published_at`, sự kiện có thể đến lần hai. Dòng outbox đánh dấu đã phát tới các socket hiện có, không đại diện cho biên nhận đọc hay giao tận thiết bị offline. Việc bù tin offline đầy đủ cần endpoint lịch sử của hạng mục Chat REST.
+5. Worker đọc lại outbox khi khởi động và định kỳ mỗi 0,5 giây, đồng thời được đánh thức sau lần ghi mới. Nếu worker ngắt giữa phát và ghi `published_at`, sự kiện có thể đến lần hai. Dòng outbox đánh dấu đã phát tới các socket hiện có, không đại diện cho biên nhận đọc hay giao tận thiết bị offline. Sau khi kết nối lại, client dùng `latest_seq` trong `conversation.subscribed` làm `through_seq` để tải bù tới mốc đó.
 
 | Tình huống | Kết quả client |
 | --- | --- |
@@ -109,7 +109,7 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 
 ## Kiểm thử
 
-Ngày 01/12/2026, bộ kiểm thử trả `45 passed, 1 warning in 16.06s` trên Docker Desktop, gồm 14 unit, 3 integration, 15 contract và 13 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
+Ngày 01/12/2026, bộ kiểm thử trả `47 passed, 1 warning in 15.98s` trên Docker Desktop, gồm 14 unit, 3 integration, 15 contract và 15 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
 
 Từ gốc repo trên PowerShell, dùng Docker Desktop với Linux containers và Docker Compose v2. Project QA có database, volume MinIO và cổng gateway riêng. Bộ kiểm thử có tạo trigger lỗi có chủ đích trong database QA.
 
@@ -196,7 +196,19 @@ docker run --rm --network webchat --env-file /etc/webchat/chat-migrate.env webch
 docker run -d --name chat --restart unless-stopped --network webchat --env-file /etc/webchat/chat.env webchat/chat:send-v1
 ```
 
-Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header Upgrade, cùng các route attachments và read-state đến `chat:8000`. Mẫu route nằm ở `deploy/nginx.conf`. Dùng WSS/HTTPS cho trình duyệt, kiểm tra `/health/ready` rồi gửi thử bằng hai tài khoản thực. Readiness xác nhận kết nối DB và sự hiện diện của outbox. Kiểm tra Social qua subscribe/send và MinIO qua upload/download. Nhiều replica sẽ cần cơ chế fan-out liên tiến trình vì danh sách socket của bản này nằm trong RAM một tiến trình.
+Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header Upgrade, cùng các route attachments, messages và read-state đến `chat:8000`. Mẫu route nằm ở `deploy/nginx.conf`. Dùng WSS/HTTPS cho trình duyệt, kiểm tra `/health/ready` rồi gửi thử bằng hai tài khoản thực. Readiness xác nhận kết nối DB và sự hiện diện của outbox. Kiểm tra Social qua subscribe/send và MinIO qua upload/download. Nhiều replica sẽ cần cơ chế fan-out liên tiến trình vì danh sách socket của bản này nằm trong RAM một tiến trình.
+
+## Phân trang lịch sử theo seq
+
+`GET /api/v1/conversations/{conversation_id}/messages` yêu cầu Bearer JWT và quyền `can_read`. Phản hồi gồm `items` và `has_more`. `limit` mặc định 30, nhận từ 1 đến 100. Dùng `seq` của phần tử cuối trong `items` làm cursor cho trang kế tiếp.
+
+| Mục đích | Query ví dụ | Thứ tự và giới hạn |
+| --- | --- | --- |
+| Mở phòng | `?limit=30` | 30 tin mới nhất, `seq` giảm dần. |
+| Lướt lên | `?before_seq=42&limit=30` | Các tin có `seq < 42`, giảm dần. |
+| Bù tin sau khi kết nối lại | `?after_seq=40&through_seq=45&limit=2` | Trả 41, 42 nếu có. Tiếp tục với `after_seq=42`, giữ nguyên `through_seq=45` đến khi `has_more=false`. |
+
+`has_more` cho biết còn tin trong chiều và khoảng đang hỏi. `after_seq=45&through_seq=45` trả trang rỗng. Kết hợp hai chiều, dùng `through_seq` một mình hoặc đặt `through_seq < after_seq` trả HTTP 422 với `error.code = "INVALID_RANGE"`. [Triển khai](../app/history.py) · [Kiểm thử qua gateway](../tests/e2e/test_history.py)
 
 ## Mốc đọc khi dùng nhiều trình duyệt
 

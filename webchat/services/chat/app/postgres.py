@@ -47,6 +47,24 @@ class Postgres:
     async def latest(self, room):
         return await self.pool.fetchval("SELECT last_seq FROM chat.conversation_counter WHERE conversation_id=$1", room) or 0
 
+    async def message_page(self, room, limit, before_seq, after_seq, through_seq):
+        query = "SELECT * FROM chat.messages WHERE conversation_id = $1"
+        args = [room, limit + 1]
+        if after_seq is not None:
+            query += " AND seq > $3"
+            args.append(after_seq)
+            if through_seq is not None:
+                query += " AND seq <= $4"
+                args.append(through_seq)
+            query += " ORDER BY seq ASC"
+        else:
+            if before_seq is not None:
+                query += " AND seq < $3"
+                args.append(before_seq)
+            query += " ORDER BY seq DESC"
+        rows = await self.pool.fetch(query + " LIMIT $2", *args)
+        return {"items": [message(row) for row in rows[:limit]], "has_more": len(rows) > limit}
+
     async def read_state(self, room, user_id):
         return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
 
