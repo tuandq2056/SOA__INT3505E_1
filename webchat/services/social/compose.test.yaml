@@ -1,0 +1,28 @@
+services:
+  identity-test:
+    build:
+      context: .
+      target: identity-fixture
+    command: ["uvicorn", "tests.identity:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      SOCIAL_JWT_ISSUER: ${SOCIAL_JWT_ISSUER}
+      IDENTITY_INTERNAL_JWT_KEY: ${IDENTITY_INTERNAL_JWT_KEY}
+
+  social:
+    depends_on:
+      identity-test:
+        condition: service_started
+
+  tests:
+    build:
+      context: .
+      target: tests
+    environment:
+      SOCIAL_JWT_ISSUER: ${SOCIAL_JWT_ISSUER}
+      SOCIAL_USER_JWT_KEY: ${SOCIAL_USER_JWT_KEY}
+      SOCIAL_INTERNAL_JWT_KEY: ${SOCIAL_INTERNAL_JWT_KEY}
+      IDENTITY_INTERNAL_JWT_KEY: ${IDENTITY_INTERNAL_JWT_KEY}
+      IDENTITY_BASE_URL: http://identity-test:8002
+    depends_on:
+      gateway:
+        condition: service_started
