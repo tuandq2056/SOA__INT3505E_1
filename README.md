@@ -12,7 +12,7 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 | Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Xong |
 | Tài liệu thiết kế, sơ đồ (resource model, ERD, kiến trúc, hexagonal) | Xong, trong `docs/` |
 | Backend Identity / Social / Chat | Chưa bắt đầu (tuần 13–15) |
-| Web frontend | Đã có khung React/TypeScript/Vite, đăng ký/đăng nhập và lịch sử chat trên Prism (tuần 13) |
+| Web frontend | React/TypeScript/Vite: xác thực, tìm người dùng, lời mời/danh sách bạn bè và lịch sử chat trên Prism (tuần 13); xem [đối chiếu hợp đồng](docs/frontend-contract-coverage.md) |
 
 ## Cấu trúc thư mục
 
@@ -50,6 +50,7 @@ Mở hai terminal tại gốc repo: `npm.cmd --prefix webchat/web run mock` đ�
 
 Đăng nhập demo bằng `long` / `example123`. Prism trả dữ liệu mẫu cố định, không lưu tài khoản mới.
 Frontend lấy danh tính từ `/api/v1/users/me` và so sánh `sender.id` để phân biệt tin gửi/nhận.
+Chọn **Bạn bè** để tìm username chính xác, quản lý lời mời, lọc danh sách bạn bè và mở chat riêng.
 Xem [hướng dẫn frontend](webchat/web/README.md) để chạy kiểm thử, xem giới hạn phạm vi và đổi sang backend thật tuần 14.
 
 ## Xem Contract API

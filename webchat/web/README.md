@@ -44,9 +44,26 @@ Prism là mock không lưu trạng thái: đăng ký không tạo tài khoản t
 - Validation đăng ký theo hợp đồng: username 3–32 ký tự ASCII chữ/số/`_`, mật khẩu 8–128 Unicode code points, giữ nguyên khoảng trắng. Đăng nhập chấp nhận chuỗi ngắn theo `LoginRequest`.
 - Danh sách hội thoại và lịch sử có trạng thái tải/lỗi/rỗng, nút thử lại, phân trang và tìm theo tên hội thoại đã tải.
 - Tin của bản thân được xác định bằng **`message.sender.id === user.id`** với user từ `/users/me`. Tin được sắp tăng dần theo `seq` khi hiển thị.
+- Mục **Bạn bè** trên thanh điều hướng: danh sách bạn bè có phân trang, lọc theo tên trong các trang đã tải, tìm người dùng theo username chính xác qua `GET /api/v1/users/by-username/{username}`.
+- Gửi lời mời kết bạn; xem lời mời đã nhận/đã gửi; chấp nhận, từ chối và hủy lời mời theo quyền của người gửi/người nhận. Xử lý lời mời ngược chiều qua `error.related_id`.
+- Bỏ kết bạn qua `DELETE /api/v1/friends/{friend_id}` và mở hội thoại riêng qua `PUT /api/v1/conversations/direct/{friend_id}`.
 - Giao diện responsive, thông tin tài khoản, hiện/ẩn mật khẩu và điều hướng bằng bàn phím.
 
-Các phần kết bạn, gửi/nhận qua WebSocket, cập nhật mốc đọc và tóm tắt tin chưa đọc chưa được triển khai trong đợt này. Khung chat hiện dùng để đọc lịch sử và kiểm chứng danh tính người gửi.
+Các phần gửi/nhận qua WebSocket, cập nhật mốc đọc và tóm tắt tin chưa đọc chưa được triển khai trong đợt này. Khung chat hiện dùng để đọc lịch sử và kiểm chứng danh tính người gửi. Xem [bảng đối chiếu hợp đồng frontend](../../docs/frontend-contract-coverage.md) để biết các thao tác đã có và còn thiếu.
+
+## Demo các luồng bạn bè
+
+Đăng nhập và chọn **Bạn bè** trên thanh điều hướng. Dữ liệu mẫu dành cho người dùng `long`:
+
+- Bạn hiện có: `nghia`.
+- Tìm người dùng `lam` để gửi lời mời mới.
+- Lời mời đã nhận: `tuan`; có thể chấp nhận hoặc từ chối.
+- Lời mời đã gửi: `minh`; có thể hủy lời mời.
+- Trong danh sách bạn bè, chọn trò chuyện để mở đúng hội thoại của người đó, hoặc bỏ kết bạn sau bước xác nhận.
+
+Prism trả example cố định, không lưu thay đổi giữa các lần tải lại. Giao diện cập nhật theo response của thao tác, nhưng tải lại sẽ nhận dữ liệu mẫu ban đầu. Lịch sử Long–Lâm có thể vẫn đọc được khi chưa là bạn theo hợp đồng; hội thoại mẫu của các người dùng khác trả lịch sử rỗng. Các tên demo được chọn bằng example khi chạy `VITE_API_MODE=mock`; backend thật nhận request bình thường khi dùng `live`.
+
+Hợp đồng hiện không có tham số tìm kiếm toàn bộ người dùng hoặc tìm kiếm bạn bè phía server. Ô **Tìm bạn** tìm username chính xác; ô lọc danh sách bạn bè chỉ tìm trong những trang đã tải. Dùng nút tải thêm để đưa các trang tiếp theo vào kết quả lọc.
 
 ## Chuyển sang backend thật — tuần 14
 
@@ -59,7 +76,7 @@ VITE_API_MODE=live
 
 `VITE_API_BASE_URL` là địa chỉ gốc **không kèm `/api/v1`**. Để trống giá trị nếu phục vụ frontend/API cùng origin. Backend hoặc gateway cần cho phép CORS từ origin frontend và các header `Authorization`, `Content-Type` khi chạy khác origin.
 
-Trong chế độ `mock`, request lấy lịch sử gửi `Prefer: example=identityDemo` để chọn dữ liệu hai chiều. Chế độ `live` không gửi header này. Các ví dụ `/users/me` và `/conversations` trong hợp đồng được bổ sung để có ID nhất quán; không thay đổi schema hay example lịch sử mặc định của demo tuần 12.
+Trong chế độ `mock`, các request chọn example tương ứng bằng header `Prefer` (hồ sơ, lời mời vào/ra, quyết định và hội thoại riêng). Lịch sử Long–Lâm dùng `identityDemo`; các hội thoại demo khác dùng `emptyHistory`. Chế độ `live` không gửi header này. Các example được bổ sung trong hợp đồng để có ID nhất quán; không thay đổi schema hay example lịch sử mặc định của demo tuần 12.
 
 `VITE_*` là cấu hình công khai được đóng gói khi build; không đặt secret hoặc token tại đây. Backend phải tiếp tục trả đúng hợp đồng `webchat/contracts/openapi.yaml`. Các response mẫu của Prism không kiểm chứng logic nghiệp vụ hoặc quyền truy cập.
 
@@ -71,7 +88,7 @@ npm.cmd --prefix webchat/web test            # API, session và vòng đời Aut
 npm.cmd --prefix webchat/web run test:e2e    # Chrome desktop/mobile, Prism + Vite thật
 ```
 
-E2E sử dụng Google Chrome đã cài trên máy, tự bật Prism ở cổng 4010 và Vite ở cổng 5173. Để kết quả tái lập, tắt server đang chạy thủ công trước khi chạy E2E; khi `CI` được đặt, test yêu cầu các cổng còn trống. Những nhánh lỗi dùng Playwright route override; luồng thành công gọi Prism thật. Report HTML nằm trong `playwright-report/`; trace và ảnh lỗi trong `test-results/` (đã ignore).
+E2E sử dụng Google Chrome đã cài trên máy, tự bật Prism ở cổng **4011** và Vite ở cổng **5174** để tách khỏi phiên phát triển 4010/5173. Hai cổng thử nghiệm cần còn trống; có thể đổi bằng biến môi trường `WEBCHAT_E2E_API_PORT` và `WEBCHAT_E2E_WEB_PORT`. Những nhánh lỗi và phân trang dùng Playwright route override; luồng thành công gọi Prism thật. Report HTML nằm trong `playwright-report/`; trace và ảnh trong `test-results/` (đã ignore).
 
 ## Cấu trúc
 
