@@ -181,6 +181,18 @@ paths:
                 lam:
                   summary: "`Lam` matches the stored lowercase `lam`"
                   value: { id: a1000000-0000-4000-8000-000000000002, username: lam }
+                long:
+                  summary: Long looks up his own exact username
+                  value: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                nghia:
+                  summary: Long looks up his existing friend Nghia
+                  value: { id: a1000000-0000-4000-8000-000000000003, username: nghia }
+                tuan:
+                  summary: Long looks up the sender of his incoming invitation
+                  value: { id: a1000000-0000-4000-8000-000000000004, username: tuan }
+                minh:
+                  summary: Long looks up the recipient of his outgoing invitation
+                  value: { id: a1000000-0000-4000-8000-000000000005, username: minh }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -374,6 +386,30 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FriendRequestPage' }
+              examples:
+                incomingPending:
+                  summary: Long receives a pending invitation from Tuan
+                  value:
+                    items:
+                      - id: f1000000-0000-4000-8000-000000000003
+                        sender: { id: a1000000-0000-4000-8000-000000000004, username: tuan }
+                        recipient: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                        status: pending
+                        created_at: '2026-11-27T02:00:00Z'
+                    next_cursor: null
+                outgoingPending:
+                  summary: Long has a pending invitation to Minh
+                  value:
+                    items:
+                      - id: f1000000-0000-4000-8000-000000000004
+                        sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                        recipient: { id: a1000000-0000-4000-8000-000000000005, username: minh }
+                        status: pending
+                        created_at: '2026-11-27T01:00:00Z'
+                    next_cursor: null
+                emptyRequests:
+                  summary: No requests match the selected non-pending status
+                  value: { items: [], next_cursor: null }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -416,6 +452,38 @@ paths:
                     sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
                     recipient: { id: a1000000-0000-4000-8000-000000000002, username: lam }
                     status: accepted
+                    created_at: '2026-11-26T02:00:00Z'
+                acceptedIncoming:
+                  summary: Long accepts Tuan's incoming invitation
+                  value:
+                    id: f1000000-0000-4000-8000-000000000003
+                    sender: { id: a1000000-0000-4000-8000-000000000004, username: tuan }
+                    recipient: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                    status: accepted
+                    created_at: '2026-11-27T02:00:00Z'
+                declinedIncoming:
+                  summary: Long declines Tuan's incoming invitation
+                  value:
+                    id: f1000000-0000-4000-8000-000000000003
+                    sender: { id: a1000000-0000-4000-8000-000000000004, username: tuan }
+                    recipient: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                    status: declined
+                    created_at: '2026-11-27T02:00:00Z'
+                cancelledOutgoing:
+                  summary: Long cancels his outgoing invitation to Minh
+                  value:
+                    id: f1000000-0000-4000-8000-000000000004
+                    sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                    recipient: { id: a1000000-0000-4000-8000-000000000005, username: minh }
+                    status: cancelled
+                    created_at: '2026-11-27T01:00:00Z'
+                cancelledLam:
+                  summary: Long cancels the invitation returned by the create-request example
+                  value:
+                    id: f1000000-0000-4000-8000-000000000001
+                    sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                    recipient: { id: a1000000-0000-4000-8000-000000000002, username: lam }
+                    status: cancelled
                     created_at: '2026-11-26T02:00:00Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
@@ -473,6 +541,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserPage' }
+              examples:
+                longFriends:
+                  summary: Long is friends with Nghia; Lam is available for the invitation demo
+                  value:
+                    items:
+                      - { id: a1000000-0000-4000-8000-000000000003, username: nghia }
+                    next_cursor: null
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -544,6 +619,34 @@ paths:
                     type: direct
                     peer: { id: a1000000-0000-4000-8000-000000000001, username: long }
                     created_at: '2026-11-26T02:05:00Z'
+                longOpens:
+                  summary: Long reopens the same conversation; peer is Lam
+                  value:
+                    id: c1000000-0000-4000-8000-000000000001
+                    type: direct
+                    peer: { id: a1000000-0000-4000-8000-000000000002, username: lam }
+                    created_at: '2026-11-26T02:05:00Z'
+                longOpensNghia:
+                  summary: Long opens a conversation with his friend Nghia
+                  value:
+                    id: c1000000-0000-4000-8000-000000000003
+                    type: direct
+                    peer: { id: a1000000-0000-4000-8000-000000000003, username: nghia }
+                    created_at: '2026-11-27T03:00:00Z'
+                longOpensTuan:
+                  summary: Long opens a conversation after accepting Tuan's invitation
+                  value:
+                    id: c1000000-0000-4000-8000-000000000004
+                    type: direct
+                    peer: { id: a1000000-0000-4000-8000-000000000004, username: tuan }
+                    created_at: '2026-11-27T03:05:00Z'
+                longOpensMinh:
+                  summary: Long opens a conversation after Minh accepts his invitation
+                  value:
+                    id: c1000000-0000-4000-8000-000000000005
+                    type: direct
+                    peer: { id: a1000000-0000-4000-8000-000000000005, username: minh }
+                    created_at: '2026-11-27T03:10:00Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -883,6 +986,9 @@ paths:
                         client_message_id: d1000000-0000-4000-8000-000000000010
                         content: { type: text, text: "Lâm ơi, mình cùng chuẩn bị demo WebChat nhé?" }
                     has_more: false
+                emptyHistory:
+                  summary: A newly opened conversation has no stored messages yet
+                  value: { items: [], has_more: false }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
