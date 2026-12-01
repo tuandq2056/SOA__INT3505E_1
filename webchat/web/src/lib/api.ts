@@ -73,6 +73,23 @@ export interface MessagePage {
   has_more: boolean
 }
 
+export interface ReadState {
+  last_read_seq: number
+  latest_seq: number
+  unread_text_count: number
+}
+
+export interface UnreadSummary {
+  status: 'ready' | 'empty'
+  summary: string | null
+  source_count: number
+  omitted_count: number
+  last_read_seq: number
+  snapshot_seq: number
+  source_from_seq: number | null
+  source_to_seq: number | null
+}
+
 export interface ErrorField {
   field: string
   reason: string
@@ -102,6 +119,8 @@ const messages: Record<string, string> = {
   IDENTITY_UNAVAILABLE: 'Dịch vụ tài khoản đang bận. Vui lòng thử lại.',
   SOCIAL_UNAVAILABLE: 'Dịch vụ hội thoại đang bận. Vui lòng thử lại.',
   CHAT_UNAVAILABLE: 'Dịch vụ tin nhắn đang bận. Vui lòng thử lại.',
+  READ_AHEAD: 'Mốc đọc vượt quá tin nhắn mới nhất. Vui lòng tải lại cuộc trò chuyện.',
+  SUMMARY_UNAVAILABLE: 'Chưa thể tóm tắt tin chưa đọc. Vui lòng thử lại sau.',
   NETWORK_ERROR: 'Không kết nối được máy chủ. Kiểm tra kết nối và máy chủ API rồi thử lại.',
   INVALID_RESPONSE: 'Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.',
 }
@@ -145,6 +164,7 @@ const directMockExamples: Record<string, string> = {
   'a1000000-0000-4000-8000-000000000005': 'longOpensMinh',
 }
 const lookupMockUsernames = new Set(['long', 'lam', 'nghia', 'tuan', 'minh'])
+const historyMockConversationId = 'c1000000-0000-4000-8000-000000000001'
 
 type UnauthorizedHandler = (accessToken: string) => void
 let onUnauthorized: UnauthorizedHandler | undefined
@@ -320,7 +340,32 @@ export const api = {
 
   listMessages(accessToken: string, conversationId: string, { signal, ...query }: HistoryOptions = {}): Promise<MessagePage> {
     return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, {
-      accessToken, signal, preferExample: conversationId === 'c1000000-0000-4000-8000-000000000001' ? 'identityDemo' : 'emptyHistory',
+      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'identityDemo' : 'emptyHistory',
+    })
+  },
+
+  getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
+      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'longUnread' : 'emptyReadState',
+    })
+  },
+
+  putReadState(accessToken: string, conversationId: string, throughSeq: number, signal?: AbortSignal): Promise<ReadState> {
+    const canonicalHistory = conversationId === historyMockConversationId
+    const readAhead = throughSeq > (canonicalHistory ? 12 : 0)
+    const preferExample = readAhead ? 'readAhead' : canonicalHistory
+      ? throughSeq === 12 ? 'longCaughtUp' : throughSeq === 11 ? 'longReadThrough11' : 'longUnread'
+      : 'emptyReadState'
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
+      method: 'PUT', body: { through_seq: throughSeq }, accessToken, signal,
+      preferExample, preferCode: readAhead ? 422 : undefined,
+    })
+  },
+
+  createUnreadSummary(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<UnreadSummary> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, {
+      method: 'POST', accessToken, signal,
+      preferExample: conversationId === historyMockConversationId ? 'longReady' : 'empty',
     })
   },
 }

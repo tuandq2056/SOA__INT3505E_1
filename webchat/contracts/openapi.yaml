@@ -1072,6 +1072,12 @@ paths:
                 unread:
                   summary: Lâm opens the chat after Long sent 12 texts
                   value: { last_read_seq: 0, latest_seq: 12, unread_text_count: 12 }
+                longUnread:
+                  summary: Long has read through seq 10; only Lam's text at seq 11 counts as unread
+                  value: { last_read_seq: 10, latest_seq: 12, unread_text_count: 1 }
+                emptyReadState:
+                  summary: A newly opened conversation has no messages or unread texts
+                  value: { last_read_seq: 0, latest_seq: 0, unread_text_count: 0 }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -1108,6 +1114,18 @@ paths:
               examples:
                 caughtUp:
                   value: { last_read_seq: 12, latest_seq: 12, unread_text_count: 0 }
+                longCaughtUp:
+                  summary: Long explicitly marks the displayed history through seq 12 as read
+                  value: { last_read_seq: 12, latest_seq: 12, unread_text_count: 0 }
+                longReadThrough11:
+                  summary: Long reads Lam's text at seq 11; Long's own seq 12 is not unread text
+                  value: { last_read_seq: 11, latest_seq: 12, unread_text_count: 0 }
+                longUnread:
+                  summary: A marker at or below 10 cannot move Long's existing marker backwards
+                  value: { last_read_seq: 10, latest_seq: 12, unread_text_count: 1 }
+                emptyReadState:
+                  summary: Marking an empty conversation through seq 0 leaves its state empty
+                  value: { last_read_seq: 0, latest_seq: 0, unread_text_count: 0 }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -1171,6 +1189,17 @@ paths:
                     snapshot_seq: 12
                     source_from_seq: null
                     source_to_seq: null
+                longReady:
+                  summary: Long's only unread text from another user is Lam's reply at seq 11
+                  value:
+                    status: ready
+                    summary: "lam đang chuẩn bị slide và phần giao diện Telegram cho buổi demo WebChat."
+                    source_count: 1
+                    omitted_count: 0
+                    last_read_seq: 10
+                    snapshot_seq: 12
+                    source_from_seq: 11
+                    source_to_seq: 11
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
