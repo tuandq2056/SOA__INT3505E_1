@@ -28,7 +28,7 @@ def test_outsider_and_missing_chat_both_get_404():
     check_error(get_permissions(str(uuid.uuid4()), long), 404, "CONVERSATION_NOT_FOUND")
 
 
-def test_after_unfriend_can_read_but_not_send():
+def test_after_unfriend_can_read_but_not_send_until_friends_again():
     long = new_person()
     lam = new_person()
     make_friends(long, lam)
@@ -38,3 +38,7 @@ def test_after_unfriend_can_read_but_not_send():
     assert response.status_code == 204
 
     assert get_permissions(chat_id, lam).json() == {"can_read": True, "can_send": False}
+    assert get_permissions(chat_id, long).json() == {"can_read": True, "can_send": False}
+
+    make_friends(lam, long)
+    assert get_permissions(chat_id, lam).json() == {"can_read": True, "can_send": True}

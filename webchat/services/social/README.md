@@ -48,7 +48,7 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `28 passed`.
+Kết quả hiện tại: `29 passed`.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.
 

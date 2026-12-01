@@ -15,6 +15,15 @@ def delete_friend(person, friend):
     return httpx.delete(API + "/friends/" + friend.id, headers=person.headers)
 
 
+def test_both_see_each_other_right_after_accept():
+    long = new_person()
+    lam = new_person()
+    make_friends(long, lam)
+
+    assert list_friends(long, {})["items"] == [{"id": lam.id, "username": lam.username}]
+    assert list_friends(lam, {})["items"] == [{"id": long.id, "username": long.username}]
+
+
 def test_list_friends_sorted_by_username():
     long = new_person()
     lam = new_person()
