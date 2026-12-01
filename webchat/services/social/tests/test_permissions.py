@@ -1,11 +1,8 @@
 import uuid
 
 import httpx
-import pytest
 
 from tests.helpers import API, check_error, get_permissions, make_friends, new_person, open_direct_chat
-
-todo_11 = pytest.mark.xfail(reason="TODO #11 SOC2 xóa bạn", strict=True)
 
 
 def test_friends_can_read_and_send():
@@ -31,7 +28,6 @@ def test_outsider_and_missing_chat_both_get_404():
     check_error(get_permissions(str(uuid.uuid4()), long), 404, "CONVERSATION_NOT_FOUND")
 
 
-@todo_11
 def test_after_unfriend_can_read_but_not_send():
     long = new_person()
     lam = new_person()

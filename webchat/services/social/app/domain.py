@@ -8,11 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class SocialError(Exception):
-    """Lỗi trả cho client; main.py đổi nó thành JSON ErrorResponse đúng hợp đồng.
-
-    Ví dụ: raise SocialError("SELF_INVITE", 422, "Không thể tự kết bạn với chính mình.")
-    """
-
     def __init__(self, code, status, message, related_id=None, fields=None):
         super().__init__(message)
         self.code = code
@@ -45,8 +40,11 @@ def conversation_not_found():
     return SocialError("CONVERSATION_NOT_FOUND", 404, "Không tìm thấy hội thoại.")
 
 
+def invalid_cursor():
+    return SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
+
+
 def todo(issue):
-    # Dùng tạm cho endpoint chưa làm; làm xong hết thì xóa.
     return SocialError("NOT_IMPLEMENTED", 501, "Chưa làm (" + issue + ").")
 
 
@@ -58,8 +56,6 @@ class User:
     def public(self):
         return {"id": str(self.id), "username": self.username}
 
-
-# FastAPI kiểm tra body theo các class này; sai kiểu hoặc thừa trường thì tự trả 422.
 
 class FriendRequestCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -78,15 +74,11 @@ class GroupCreate(BaseModel):
 
 
 def sort_pair(user_a, user_b):
-    """Xếp id nhỏ trước để A-B và B-A thành cùng một cặp (bảng friendships, chat riêng)."""
     if user_a < user_b:
         return user_a, user_b
     else:
         return user_b, user_a
 
-
-# next_cursor chứa vị trí dòng cuối của trang trước, ví dụ [created_at, id],
-# đổi sang JSON rồi mã hóa base64. Client chỉ việc gửi lại nguyên chuỗi.
 
 def encode_cursor(values):
     text_values = []
@@ -104,8 +96,11 @@ def decode_cursor(cursor, size):
         text = decoded.decode("utf-8")
         values = json.loads(text)
     except ValueError:
-        raise SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
+        raise invalid_cursor()
 
     if not isinstance(values, list) or len(values) != size:
-        raise SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
+        raise invalid_cursor()
+    for value in values:
+        if not isinstance(value, str):
+            raise invalid_cursor()
     return values

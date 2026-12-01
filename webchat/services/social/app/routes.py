@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from .domain import (
     FriendRequestCreate,
@@ -14,6 +14,7 @@ from .domain import (
     conversation_not_found,
     decode_cursor,
     encode_cursor,
+    invalid_cursor,
     todo,
     unavailable,
 )
@@ -100,8 +101,8 @@ async def list_friend_requests(
         try:
             after_time = datetime.fromisoformat(values[0])
             after_id = UUID(values[1])
-        except (ValueError, TypeError):
-            raise SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
+        except ValueError:
+            raise invalid_cursor()
 
     rows = await store.list_friend_requests(caller.id, direction, status, limit + 1, after_time, after_id)
 
@@ -167,7 +168,34 @@ async def list_friends(
     cursor: str | None = Query(None),
     caller: User = Depends(current_user),
 ):
-    raise todo("#11 SOC2")
+    store = request.app.state.store
+
+    after_name = None
+    after_id = None
+    if cursor is not None:
+        values = decode_cursor(cursor, 2)
+        after_name = values[0]
+        try:
+            after_id = UUID(values[1])
+        except ValueError:
+            raise invalid_cursor()
+
+    rows = await store.list_friends(caller.id, limit + 1, after_name, after_id)
+
+    has_next_page = len(rows) > limit
+    if has_next_page:
+        rows = rows[:limit]
+
+    items = []
+    for row in rows:
+        items.append({"id": str(row["id"]), "username": row["username"]})
+
+    next_cursor = None
+    if has_next_page:
+        last_row = rows[-1]
+        next_cursor = encode_cursor([last_row["username"], last_row["id"]])
+
+    return {"items": items, "next_cursor": next_cursor}
 
 
 @public.delete("/friends/{friend_id}", status_code=204)
@@ -176,7 +204,9 @@ async def delete_friend(
     friend_id: UUID,
     caller: User = Depends(current_user),
 ):
-    raise todo("#11 SOC2")
+    store = request.app.state.store
+    await store.remove_friendship(caller.id, friend_id)
+    return Response(status_code=204)
 
 
 @public.put("/conversations/direct/{friend_id}")

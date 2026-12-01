@@ -32,6 +32,16 @@ SELECT_FRIEND_REQUEST = """
     JOIN social.users recipient ON recipient.id = r.recipient_id
 """
 
+SELECT_FRIENDS = """
+    SELECT u.id, u.username
+    FROM social.users u
+    WHERE u.id IN (
+        SELECT user_high FROM social.friendships WHERE user_low = $1
+        UNION ALL
+        SELECT user_low FROM social.friendships WHERE user_high = $1
+    )
+"""
+
 
 class Postgres:
     def __init__(self, pool):
@@ -210,6 +220,34 @@ class Postgres:
             conversation_id,
         )
         return row["user_low"], row["user_high"]
+
+    async def list_friends(self, user_id, row_count, after_name, after_id):
+        order = " ORDER BY u.username, u.id LIMIT $2"
+
+        if after_name is None:
+            rows = await self.pool.fetch(
+                SELECT_FRIENDS + order,
+                user_id,
+                row_count,
+            )
+        else:
+            after = " AND (u.username > $3 OR (u.username = $3 AND u.id > $4))"
+            rows = await self.pool.fetch(
+                SELECT_FRIENDS + after + order,
+                user_id,
+                row_count,
+                after_name,
+                after_id,
+            )
+        return rows
+
+    async def remove_friendship(self, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        await self.pool.execute(
+            "DELETE FROM social.friendships WHERE user_low = $1 AND user_high = $2",
+            low,
+            high,
+        )
 
     async def add_friendship(self, db, user_a, user_b):
         low, high = sort_pair(user_a, user_b)
