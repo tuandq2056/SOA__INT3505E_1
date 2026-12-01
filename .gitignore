@@ -1,0 +1,25 @@
+.venv/
+
+# Python build and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local environment and runtime data
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+
+CLAUDE.md
+.claude/settings.json
+.claude/hooks/guard-git.sh
+.claude/agents/adr-reviewer.md
+.claude/skills/ticket/SKILL.md
+.claude/skills/bench/SKILL.md
+.claude/skills/seed-issues/SKILL.md
+.claude/skills/software-acceptance-lead/SKILL.md
