@@ -27,6 +27,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_pending_request_per_pair
     ON social.friend_requests (user_low, user_high)
     WHERE status = 'pending';
 
+CREATE INDEX IF NOT EXISTS friend_requests_by_recipient
+    ON social.friend_requests (recipient_id, status, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS friend_requests_by_sender
+    ON social.friend_requests (sender_id, status, created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS social.friendships (
     user_low   uuid NOT NULL REFERENCES social.users,
     user_high  uuid NOT NULL REFERENCES social.users,

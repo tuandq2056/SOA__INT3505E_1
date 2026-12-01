@@ -10,7 +10,7 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | Khung FastAPI, PostgreSQL, Nginx, Docker Compose, CI | Xong |
 | Kiểm tra token, lỗi dạng `ErrorResponse` (401, 403, 422, 503) | Xong |
 | Gọi Identity để kiểm tra người dùng; Identity giả để test | Xong |
-| #10 SOC1 lời mời kết bạn | Chưa làm |
+| #10 SOC1 lời mời kết bạn | Xong |
 | #11 SOC2 bạn bè | Chưa làm |
 | #12 SOC3 chat riêng | Chưa làm |
 | #13 SOC4 nhóm | Chưa làm |
@@ -46,9 +46,9 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `8 passed, 10 xfailed`.
+Kết quả hiện tại: `18 passed, 5 xfailed`.
 
-Test có dòng `@todo_10`, `@todo_12`, `@todo_15` là test của issue chưa làm, được phép fail.
+Test có dòng `@todo_12`, `@todo_15` là test của issue chưa làm, được phép fail.
 Làm xong issue nào thì test của issue đó pass và pytest báo `XPASS(strict)`: lúc đó xóa dòng `@todo_...` phía trên.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.

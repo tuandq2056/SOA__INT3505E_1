@@ -91,6 +91,32 @@ class Postgres:
             return None
         return friend_request_to_json(row)
 
+    async def list_friend_requests(self, user_id, direction, status, row_count, after_time, after_id):
+        if direction == "incoming":
+            where = " WHERE r.recipient_id = $1 AND r.status = $2"
+        else:
+            where = " WHERE r.sender_id = $1 AND r.status = $2"
+        order = " ORDER BY r.created_at DESC, r.id DESC LIMIT $3"
+
+        if after_time is None:
+            rows = await self.pool.fetch(
+                SELECT_FRIEND_REQUEST + where + order,
+                user_id,
+                status,
+                row_count,
+            )
+        else:
+            after = " AND (r.created_at < $4 OR (r.created_at = $4 AND r.id < $5))"
+            rows = await self.pool.fetch(
+                SELECT_FRIEND_REQUEST + where + after + order,
+                user_id,
+                status,
+                row_count,
+                after_time,
+                after_id,
+            )
+        return rows
+
     async def lock_friend_request(self, db, request_id):
         row = await db.fetchrow(
             "SELECT sender_id, recipient_id, status FROM social.friend_requests WHERE id = $1 FOR UPDATE",
