@@ -12,7 +12,6 @@ the full async tests.
 import uuid
 from pathlib import Path
 
-import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -21,7 +20,6 @@ from app.db import Base
 from app.domain.security import sign_jwt
 from app.main import create_app
 from app.models import UserModel  # noqa: F401
-
 
 # ---------------------------------------------------------------------------
 # Shared helper: build a fully-initialised in-memory/file app
