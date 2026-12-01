@@ -33,7 +33,8 @@ class Postgres:
 
 async def migrate():
     """Tạo bảng từ schema.sql; Compose chạy `python -m app.postgres` trước khi bật Social."""
-    schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
+    app_folder = os.path.dirname(__file__)
+    schema_path = os.path.join(app_folder, "schema.sql")
     with open(schema_path, encoding="utf-8") as file:
         schema = file.read()
 

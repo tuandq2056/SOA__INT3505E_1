@@ -94,12 +94,14 @@ def encode_cursor(values):
         text_values.append(str(value))
 
     text = json.dumps(text_values)
-    return base64.urlsafe_b64encode(text.encode()).decode()
+    encoded = base64.urlsafe_b64encode(text.encode("utf-8"))
+    return encoded.decode("ascii")
 
 
 def decode_cursor(cursor, size):
     try:
-        text = base64.urlsafe_b64decode(cursor.encode()).decode()
+        decoded = base64.urlsafe_b64decode(cursor.encode("ascii"))
+        text = decoded.decode("utf-8")
         values = json.loads(text)
     except ValueError:
         raise SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
