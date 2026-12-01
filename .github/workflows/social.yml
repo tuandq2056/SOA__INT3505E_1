@@ -1,0 +1,33 @@
+name: Social service
+
+on:
+  pull_request:
+    paths:
+      - "webchat/services/social/**"
+      - "webchat/contracts/**"
+      - ".github/workflows/social.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: webchat/services/social
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run tests
+        run: docker compose -p social-ci -f compose.yaml -f compose.test.yaml --env-file tests/test.env run --build --rm tests
+
+      - name: Show logs if tests fail
+        if: failure()
+        run: docker compose -p social-ci -f compose.yaml -f compose.test.yaml --env-file tests/test.env logs --tail=100 social migrate gateway identity-test
+
+      - name: Clean up
+        if: always()
+        run: docker compose -p social-ci -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
