@@ -1,0 +1,1 @@
+# Trivy ignore list (add documented CVE IDs with expiry only if an unfixed upstream issue blocks CI)

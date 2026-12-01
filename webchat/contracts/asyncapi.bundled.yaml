@@ -14,10 +14,13 @@ info:
 
     - Every frame is a UTF-8 JSON text frame of at most 32 KiB with a `type`
     field.
+      Binary frames close the connection with 1003 and oversized messages with 1009.
 
     - The client sends `session.authenticate` within 5 seconds of opening the
     socket; the token is
-      never placed in the URL. Any other frame before `session.ready` returns `error` and closes.
+      never placed in the URL. Missing the deadline closes the connection with 4408. An invalid,
+      expired or service token returns `error` and closes with 4401. Any other JSON command before
+      `session.ready` returns `error` and closes. An authenticated session closes with 4401 at expiry.
     - `message.ack` is sent only after the message is committed to PostgreSQL. A
     retry keeps the
       same `client_message_id` and the same content; the server then returns the stored message
@@ -665,6 +668,7 @@ channels:
                 - SUMMARY_UNAVAILABLE
                 - SOCIAL_UNAVAILABLE
                 - CHAT_UNAVAILABLE
+                - INTERNAL_ERROR
                 - IDENTITY_UNAVAILABLE
                 - SERVICE_FORBIDDEN
                 - INVALID_FRAME
@@ -1384,6 +1388,7 @@ components:
               - SUMMARY_UNAVAILABLE
               - SOCIAL_UNAVAILABLE
               - CHAT_UNAVAILABLE
+              - INTERNAL_ERROR
               - IDENTITY_UNAVAILABLE
               - SERVICE_FORBIDDEN
               - INVALID_FRAME

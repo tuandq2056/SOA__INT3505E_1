@@ -1,0 +1,301 @@
+{
+  "info": {
+    "_postman_id": "c3d4e5f6-a7b8-4c3d-ae4f-5a6b7c8d9e0f",
+    "name": "03_chat",
+    "description": "Chat REST API tests: view messages, scroll older pages (before_seq), backfill (after_seq/through_seq), read-state, and authorization",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "03.01 - Get Initial Read State (User B)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"ReadState schema matches OpenAPI\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.last_read_seq).to.be.a('number');",
+              "    pm.expect(json.latest_seq).to.be.a('number');",
+              "    pm.expect(json.unread_text_count).to.be.a('number');",
+              "    pm.collectionVariables.set('chat_latest_seq', String(json.latest_seq));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/read-state",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "read-state"]
+        }
+      }
+    },
+    {
+      "name": "03.02 - List Messages Page 1 (Xem tin nhan moi nhat)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Returns MessagePage ordered descending by seq\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items).to.be.an('array');",
+              "    pm.expect(json.has_more).to.be.a('boolean');",
+              "    for (var i = 1; i < json.items.length; i++) {",
+              "        pm.expect(json.items[i - 1].seq).to.be.above(json.items[i].seq);",
+              "    }",
+              "    if (json.items.length > 0) {",
+              "        pm.collectionVariables.set('chat_latest_seq', String(json.items[0].seq));",
+              "        pm.collectionVariables.set('chat_oldest_seq', String(json.items[json.items.length - 1].seq));",
+              "    } else {",
+              "        pm.collectionVariables.set('chat_latest_seq', '0');",
+              "        pm.collectionVariables.set('chat_oldest_seq', '1');",
+              "    }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/messages?limit=10",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "messages"],
+          "query": [{ "key": "limit", "value": "10" }]
+        }
+      }
+    },
+    {
+      "name": "03.03 - Scroll Older Messages (Luot tin cu voi before_seq)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"All returned items have seq strictly below before_seq\", function () {",
+              "    var json = pm.response.json();",
+              "    var cursor = Number(pm.collectionVariables.get('chat_oldest_seq') || '1');",
+              "    pm.expect(json.items).to.be.an('array');",
+              "    json.items.forEach(function (item) {",
+              "        pm.expect(item.seq).to.be.below(cursor);",
+              "    });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/messages?limit=10&before_seq={{chat_oldest_seq}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "messages"],
+          "query": [
+            { "key": "limit", "value": "10" },
+            { "key": "before_seq", "value": "{{chat_oldest_seq}}" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "03.04 - Backfill Messages After Reconnect (after_seq & through_seq)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Backfill items are ordered ascending by seq\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items).to.be.an('array');",
+              "    for (var i = 1; i < json.items.length; i++) {",
+              "        pm.expect(json.items[i].seq).to.be.above(json.items[i - 1].seq);",
+              "    }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/messages?after_seq=0&through_seq={{chat_latest_seq}}&limit=30",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "messages"],
+          "query": [
+            { "key": "after_seq", "value": "0" },
+            { "key": "through_seq", "value": "{{chat_latest_seq}}" },
+            { "key": "limit", "value": "30" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "03.05 - Reject Invalid Combined Range (before_seq + after_seq, 422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is INVALID_RANGE\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('INVALID_RANGE');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/messages?before_seq=5&after_seq=1",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "messages"],
+          "query": [
+            { "key": "before_seq", "value": "5" },
+            { "key": "after_seq", "value": "1" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "03.06 - Advance Read State (PUT read-state, 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Read marker updated monotonically\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.last_read_seq).to.be.at.least(Number(pm.collectionVariables.get('chat_latest_seq') || '0'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"through_seq\": {{chat_latest_seq}}\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/read-state",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "read-state"]
+        }
+      }
+    },
+    {
+      "name": "03.07 - Reject Read Ahead Above latest_seq (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is READ_AHEAD\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('READ_AHEAD');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"through_seq\": 9007199254740991\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/read-state",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "read-state"]
+        }
+      }
+    },
+    {
+      "name": "03.08 - Non-Member Cannot Read Conversation History (404)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 404 Not Found\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Error code is CONVERSATION_NOT_FOUND\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('CONVERSATION_NOT_FOUND');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_c_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/messages?limit=10",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "messages"],
+          "query": [{ "key": "limit", "value": "10" }]
+        }
+      }
+    }
+  ]
+}

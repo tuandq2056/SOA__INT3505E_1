@@ -1,1 +1,20 @@
 .venv/
+
+# Python build and test caches
+__pycache__/
+__pycache__*/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local environment and runtime data
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+
+CLAUDE.md
+.claude/

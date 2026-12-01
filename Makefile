@@ -1,0 +1,102 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+COMPOSE_FILE ?= webchat/docker-compose.yml
+COMPOSE_PROJECT ?= webchat
+GATEWAY_PORT ?= 8080
+VITE_PORT ?= 5173
+MINIO_ACCESS_KEY ?= webchat_minio
+MINIO_SECRET_KEY ?= webchat_minio_secret
+
+DC = GATEWAY_PORT=$(GATEWAY_PORT) MINIO_ACCESS_KEY=$(MINIO_ACCESS_KEY) MINIO_SECRET_KEY=$(MINIO_SECRET_KEY) docker compose -p $(COMPOSE_PROJECT) -f $(COMPOSE_FILE)
+
+.PHONY: help all up up-all up-db up-identity up-social up-chat up-gateway up-web \
+        identity social chat gateway web db \
+        down clean ps logs seed test test-e2e test-ui
+
+help:
+	@echo "WebChat SOA - Makefile"
+	@echo ""
+	@echo "Khoi chay tat ca / tung service:"
+	@echo "  make up-all       (hoac 'make up' / 'make up all') Khoi chay toan bo backend + gateway"
+	@echo "  make up-db        Khoi chay Postgres DBs + MinIO"
+	@echo "  make up-identity  Khoi chay Identity (+ identity-db)"
+	@echo "  make up-social    Khoi chay Social (+ social-db + identity)"
+	@echo "  make up-chat      Khoi chay Chat (+ chat-db + minio + social)"
+	@echo "  make up-gateway   Khoi chay Nginx Gateway (+ tat ca backend)"
+	@echo "  make up-web       Khoi chay Frontend Vite (live mode -> GATEWAY_PORT=$(GATEWAY_PORT))"
+	@echo ""
+	@echo "Quan ly & Kiem thu:"
+	@echo "  make ps           Xem trang thai cac container"
+	@echo "  make logs [S=svc] Xem log (vd: make logs S=identity)"
+	@echo "  make seed         Seed du lieu mau (long/lam/nghia/tuan + test1..test10)"
+	@echo "  make test         Chay contract checks + frontend unit tests + build"
+	@echo "  make test-e2e     Chay full API + WS + Playwright UI E2E (qua GATEWAY_PORT=$(GATEWAY_PORT))"
+	@echo "  make down         Tat tat ca container"
+	@echo "  make clean        Tat va xoa volumes DB"
+	@echo ""
+	@echo "Ghi chu: Neu cong 8080 dang ban, chay voi GATEWAY_PORT=18080 (vd: make up-all GATEWAY_PORT=18080)"
+
+all: up-all
+
+up: up-all
+
+up-all:
+	$(DC) up -d --build --wait
+	@echo "Gateway san sang tai: http://127.0.0.1:$(GATEWAY_PORT)/healthz"
+
+up-db:
+	$(DC) up -d --wait identity-db social-db chat-db minio
+
+up-identity:
+	$(DC) up -d --build --wait identity
+
+up-social:
+	$(DC) up -d --build --wait social
+
+up-chat:
+	$(DC) up -d --build --wait chat
+
+up-gateway:
+	$(DC) up -d --build --wait gateway
+	@echo "Gateway san sang tai: http://127.0.0.1:$(GATEWAY_PORT)/healthz"
+
+up-web:
+	@if [ ! -d webchat/web/node_modules ]; then npm --prefix webchat/web ci --no-audit --no-fund; fi
+	VITE_API_BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) VITE_API_MODE=live VITE_WS_URL= \
+		npm --prefix webchat/web run dev -- --host 127.0.0.1 --port $(VITE_PORT)
+
+# Ten ngan tien tay cho tung service
+db: up-db
+identity: up-identity
+social: up-social
+chat: up-chat
+gateway: up-gateway
+web: up-web
+
+down:
+	$(DC) down --remove-orphans
+
+clean:
+	$(DC) down -v --remove-orphans
+
+ps:
+	$(DC) ps
+
+logs:
+	$(DC) logs -f --tail=100 $(S)
+
+seed:
+	$(DC) exec -e IDENTITY_SEED_TEST_USERS=true identity python scripts/seed.py
+
+test:
+	python3 webchat/scripts/check_domain_rules.py
+	python3 webchat/contracts/check_shared.py
+	npm --prefix webchat/web test -- --run
+	npm --prefix webchat/web run build
+
+test-ui:
+	WEBCHAT_LIVE_GATEWAY_URL=http://127.0.0.1:$(GATEWAY_PORT) npm --prefix webchat/web run test:e2e:live
+
+test-e2e:
+	cd webchat && RUN_FULL_E2E=1 RUN_UI_E2E=1 START_COMPOSE=0 BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) ./apitest/run.sh

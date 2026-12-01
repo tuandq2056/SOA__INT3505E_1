@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import type { Message } from '../lib/api';
+import { mergeConversationMessages } from './messageState';
+
+function message(seq: number, own = false): Message {
+  return { id: `message-${seq}`, conversation_id: 'room', seq, sender: { id: own ? 'me' : 'peer', username: own ? 'me' : 'peer' }, created_at: '2026-12-01T00:00:00Z', client_message_id: `client-${seq}`, content: { type: 'text', text: `text-${seq}` } };
+}
+
+const state = () => ({ messages: [message(10, true), message(11), message(12, true)], readSnapshotSeq: 12, readState: { last_read_seq: 10, latest_seq: 12, unread_text_count: 1 } });
+
+describe('chat history and read-state reconciliation', () => {
+  it('accounts for newer history when the read-state request resolved first', () => {
+    const result = mergeConversationMessages(state(), [message(14), message(13)], 'me', true);
+    expect(result.messages.map(item => item.seq)).toEqual([10, 11, 12, 13, 14]);
+    expect(result.readState).toEqual({ last_read_seq: 10, latest_seq: 14, unread_text_count: 3 });
+  });
+
+  it('does not double-count an event repeated in a REST response or duplicate push', () => {
+    const first = { ...state(), ...mergeConversationMessages(state(), [message(13)], 'me', true) };
+    const result = mergeConversationMessages(first, [message(13), message(13)], 'me', true);
+    expect(result.messages).toHaveLength(4);
+    expect(result.readState?.unread_text_count).toBe(2);
+  });
+
+  it('counts text only and never counts own messages as unread', () => {
+    const file: Message = { ...message(14), content: { type: 'file', attachment: { id: 'file', kind: 'file', file_name: 'demo.txt', media_type: 'text/plain', byte_size: 10 } } };
+    const result = mergeConversationMessages(state(), [message(13, true), file], 'me', true);
+    expect(result.readState).toEqual({ last_read_seq: 10, latest_seq: 14, unread_text_count: 1 });
+  });
+
+  it('keeps the fixed Prism read snapshot separate from tab-local demo acknowledgements', () => {
+    const result = mergeConversationMessages(state(), [message(13, true)], 'me', false);
+    expect(result.messages).toHaveLength(4);
+    expect(result.readState).toEqual(state().readState);
+  });
+
+  it('does not guess a read marker before the server supplies one', () => {
+    const result = mergeConversationMessages({ messages: [], readState: null, readSnapshotSeq: 0 }, [message(1)], 'me', true);
+    expect(result.messages).toHaveLength(1);
+    expect(result.readState).toBeNull();
+  });
+});

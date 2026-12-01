@@ -1,0 +1,115 @@
+name: WebChat CI Checks
+
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**', 'services/**', 'fe/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webchat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Backend, web and contracts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webchat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install contract tooling
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Enforce Hexagonal domain rules (ADR 0001)
+        run: python3 scripts/check_domain_rules.py
+
+      - name: Check shared REST and WebSocket schemas
+        run: python3 contracts/check_shared.py
+
+      - name: Lint OpenAPI with Spectral
+        working-directory: .
+        run: npx --yes @stoplight/spectral-cli lint webchat/contracts/openapi.yaml
+
+      - name: Validate AsyncAPI
+        run: npx --yes @asyncapi/cli validate contracts/asyncapi.yaml
+
+      - name: Backend lint and unit tests
+        run: |
+          for dir in identity social chat; do
+            if [ -d "$dir/tests" ] && [ -f "$dir/requirements.txt" ]; then
+              echo "::group::$dir"
+              python -m pip install -r "$dir/requirements.txt"
+              (cd "$dir" && ruff check . && python -m pytest -q)
+              echo "::endgroup::"
+            fi
+          done
+
+      - name: Web tests and build
+        run: |
+          if [ -f web/package.json ]; then
+            cd web
+            npm ci --no-audit --no-fund
+            npm test -- --run
+            npm run build
+          fi
+
+  secrets:
+    name: Gitleaks (full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan git history for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 \
+            git /repo --config=/repo/.gitleaks.toml --redact --no-banner
+
+  vulnerabilities:
+    name: Trivy (filesystem & misconfig)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy scan (advisory for MVP)
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3 fs \
+            --quiet --scanners vuln,misconfig \
+            --severity CRITICAL,HIGH --ignore-unfixed \
+            --ignorefile /src/webchat/.trivyignore \
+            --exit-code 1 /src
+
+  api:
+    name: API integration tests (Docker + Newman)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webchat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run API and live UI E2E integration suite
+        if: hashFiles('webchat/apitest/run.sh') != ''
+        run: |
+          chmod +x apitest/run.sh
+          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 apitest/run.sh
+      - name: Teardown stack
+        if: always()
+        run: |
+          if [ -f docker-compose.yml ]; then
+            docker compose down -v --remove-orphans || true
+          fi
