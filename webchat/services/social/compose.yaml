@@ -1,0 +1,56 @@
+name: webchat-social
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: social
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: social
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U social -d social"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["python", "-m", "app.postgres"]
+    environment:
+      DATABASE_URL: postgresql://social:${POSTGRES_PASSWORD}@db/social
+    depends_on:
+      db:
+        condition: service_healthy
+
+  social:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://social:${POSTGRES_PASSWORD}@db/social
+      SOCIAL_JWT_ISSUER: ${SOCIAL_JWT_ISSUER:?set SOCIAL_JWT_ISSUER}
+      SOCIAL_USER_JWT_KEY: ${SOCIAL_USER_JWT_KEY:?set SOCIAL_USER_JWT_KEY}
+      SOCIAL_INTERNAL_JWT_KEY: ${SOCIAL_INTERNAL_JWT_KEY:?set SOCIAL_INTERNAL_JWT_KEY}
+      IDENTITY_INTERNAL_JWT_KEY: ${IDENTITY_INTERNAL_JWT_KEY:?set IDENTITY_INTERNAL_JWT_KEY}
+      IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:?set IDENTITY_BASE_URL}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:${SOCIAL_GATEWAY_PORT:-8081}:8080"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      social:
+        condition: service_healthy
+
+volumes:
+  pgdata:
