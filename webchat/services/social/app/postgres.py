@@ -1,0 +1,217 @@
+import asyncio
+import os
+import uuid
+from datetime import timezone
+
+import asyncpg
+
+from .domain import sort_pair
+
+
+def to_utc_text(value):
+    text = value.astimezone(timezone.utc).isoformat()
+    return text.replace("+00:00", "Z")
+
+
+def friend_request_to_json(row):
+    return {
+        "id": str(row["id"]),
+        "sender": {"id": str(row["sender_id"]), "username": row["sender_name"]},
+        "recipient": {"id": str(row["recipient_id"]), "username": row["recipient_name"]},
+        "status": row["status"],
+        "created_at": to_utc_text(row["created_at"]),
+    }
+
+
+SELECT_FRIEND_REQUEST = """
+    SELECT r.id, r.status, r.created_at,
+           r.sender_id, sender.username AS sender_name,
+           r.recipient_id, recipient.username AS recipient_name
+    FROM social.friend_requests r
+    JOIN social.users sender ON sender.id = r.sender_id
+    JOIN social.users recipient ON recipient.id = r.recipient_id
+"""
+
+
+class Postgres:
+    def __init__(self, pool):
+        self.pool = pool
+
+    async def save_user(self, user):
+        await self.pool.execute(
+            """
+            INSERT INTO social.users (id, username)
+            VALUES ($1, $2)
+            ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username
+            """,
+            user.id,
+            user.username,
+        )
+
+    async def are_friends(self, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        row = await self.pool.fetchrow(
+            "SELECT 1 FROM social.friendships WHERE user_low = $1 AND user_high = $2",
+            low,
+            high,
+        )
+        return row is not None
+
+    async def insert_friend_request(self, sender_id, recipient_id):
+        low, high = sort_pair(sender_id, recipient_id)
+        new_id = await self.pool.fetchval(
+            """
+            INSERT INTO social.friend_requests (id, sender_id, recipient_id, user_low, user_high)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """,
+            uuid.uuid4(),
+            sender_id,
+            recipient_id,
+            low,
+            high,
+        )
+        return new_id
+
+    async def get_friend_request(self, request_id):
+        row = await self.pool.fetchrow(SELECT_FRIEND_REQUEST + " WHERE r.id = $1", request_id)
+        if row is None:
+            return None
+        return friend_request_to_json(row)
+
+    async def get_pending_request(self, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        row = await self.pool.fetchrow(
+            SELECT_FRIEND_REQUEST + " WHERE r.user_low = $1 AND r.user_high = $2 AND r.status = 'pending'",
+            low,
+            high,
+        )
+        if row is None:
+            return None
+        return friend_request_to_json(row)
+
+    async def list_friend_requests(self, user_id, direction, status, row_count, after_time, after_id):
+        if direction == "incoming":
+            where = " WHERE r.recipient_id = $1 AND r.status = $2"
+        else:
+            where = " WHERE r.sender_id = $1 AND r.status = $2"
+        order = " ORDER BY r.created_at DESC, r.id DESC LIMIT $3"
+
+        if after_time is None:
+            rows = await self.pool.fetch(
+                SELECT_FRIEND_REQUEST + where + order,
+                user_id,
+                status,
+                row_count,
+            )
+        else:
+            after = " AND (r.created_at < $4 OR (r.created_at = $4 AND r.id < $5))"
+            rows = await self.pool.fetch(
+                SELECT_FRIEND_REQUEST + where + after + order,
+                user_id,
+                status,
+                row_count,
+                after_time,
+                after_id,
+            )
+        return rows
+
+    async def lock_friend_request(self, db, request_id):
+        row = await db.fetchrow(
+            "SELECT sender_id, recipient_id, status FROM social.friend_requests WHERE id = $1 FOR UPDATE",
+            request_id,
+        )
+        return row
+
+    async def set_request_status(self, db, request_id, status):
+        await db.execute(
+            "UPDATE social.friend_requests SET status = $2, decided_at = now() WHERE id = $1",
+            request_id,
+            status,
+        )
+
+    async def lock_friendship(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        row = await db.fetchrow(
+            "SELECT 1 FROM social.friendships WHERE user_low = $1 AND user_high = $2 FOR UPDATE",
+            low,
+            high,
+        )
+        return row is not None
+
+    async def find_direct_conversation(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        conversation_id = await db.fetchval(
+            "SELECT conversation_id FROM social.direct_conversations WHERE user_low = $1 AND user_high = $2",
+            low,
+            high,
+        )
+        return conversation_id
+
+    async def create_direct_conversation(self, db, creator_id, friend_id):
+        conversation_id = uuid.uuid4()
+        low, high = sort_pair(creator_id, friend_id)
+
+        await db.execute(
+            "INSERT INTO social.conversations (id, type, created_by) VALUES ($1, 'direct', $2)",
+            conversation_id,
+            creator_id,
+        )
+        await db.execute(
+            "INSERT INTO social.direct_conversations (conversation_id, user_low, user_high) VALUES ($1, $2, $3)",
+            conversation_id,
+            low,
+            high,
+        )
+        await db.execute(
+            "INSERT INTO social.conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3)",
+            conversation_id,
+            creator_id,
+            friend_id,
+        )
+        return conversation_id
+
+    async def get_direct_conversation(self, conversation_id, viewer_id):
+        row = await self.pool.fetchrow(
+            """
+            SELECT c.id, c.created_at, peer.id AS peer_id, peer.username AS peer_name
+            FROM social.conversations c
+            JOIN social.conversation_members m ON m.conversation_id = c.id
+            JOIN social.users peer ON peer.id = m.user_id
+            WHERE c.id = $1 AND m.user_id != $2
+            """,
+            conversation_id,
+            viewer_id,
+        )
+        return {
+            "id": str(row["id"]),
+            "type": "direct",
+            "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
+            "created_at": to_utc_text(row["created_at"]),
+        }
+
+    async def add_friendship(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        await db.execute(
+            "INSERT INTO social.friendships (user_low, user_high) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            low,
+            high,
+        )
+
+
+async def migrate():
+    app_folder = os.path.dirname(__file__)
+    schema_path = os.path.join(app_folder, "schema.sql")
+    with open(schema_path, encoding="utf-8") as file:
+        schema = file.read()
+
+    db = await asyncpg.connect(os.environ["DATABASE_URL"])
+    try:
+        await db.execute(schema)
+    finally:
+        await db.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(migrate())
