@@ -97,4 +97,12 @@ if [ "$RUN_FULL_E2E" = "1" ] && [ -f "apitest/ws/e2e_chat_flow.mjs" ]; then
   BASE_URL="$BASE_URL" node apitest/ws/e2e_chat_flow.mjs
 fi
 
+if [ "${RUN_UI_E2E:-0}" = "1" ] && [ -f "web/package.json" ]; then
+  echo ">>> Running Playwright full-live UI E2E flow (no mock)"
+  if [ ! -d "web/node_modules" ]; then
+    npm --prefix web ci --no-audit --no-fund
+  fi
+  WEBCHAT_LIVE_GATEWAY_URL="$BASE_URL" npm --prefix web run test:e2e:live
+fi
+
 echo "=== API integration checks passed ==="

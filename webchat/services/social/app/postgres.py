@@ -23,6 +23,24 @@ def friend_request_to_json(row):
     }
 
 
+def conversation_to_json(row):
+    if row["type"] == "direct":
+        return {
+            "id": str(row["id"]),
+            "type": "direct",
+            "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
+            "created_at": to_utc_text(row["created_at"]),
+        }
+    return {
+        "id": str(row["id"]),
+        "type": "group",
+        "name": row["name"],
+        "created_by": {"id": str(row["created_by"]), "username": row["creator_name"]},
+        "member_count": row["member_count"],
+        "created_at": to_utc_text(row["created_at"]),
+    }
+
+
 SELECT_FRIEND_REQUEST = """
     SELECT r.id, r.status, r.created_at,
            r.sender_id, sender.username AS sender_name,
@@ -30,6 +48,20 @@ SELECT_FRIEND_REQUEST = """
     FROM social.friend_requests r
     JOIN social.users sender ON sender.id = r.sender_id
     JOIN social.users recipient ON recipient.id = r.recipient_id
+"""
+
+SELECT_CONVERSATION = """
+    SELECT c.id, c.type, c.name, c.created_by, c.created_at,
+           creator.username AS creator_name,
+           peer.id AS peer_id, peer.username AS peer_name,
+           (SELECT count(*) FROM social.conversation_members cm WHERE cm.conversation_id = c.id)::int AS member_count
+    FROM social.conversations c
+    JOIN social.conversation_members self_m
+      ON self_m.conversation_id = c.id AND self_m.user_id = $1
+    JOIN social.users creator ON creator.id = c.created_by
+    LEFT JOIN social.conversation_members peer_m
+      ON peer_m.conversation_id = c.id AND peer_m.user_id <> $1 AND c.type = 'direct'
+    LEFT JOIN social.users peer ON peer.id = peer_m.user_id
 """
 
 SELECT_FRIENDS = """
@@ -257,29 +289,48 @@ class Postgres:
             high,
         )
 
-    async def get_permissions(self, conversation_id, user_id):
-        row = await self.pool.fetchrow(
-            """
-            SELECT c.type,
-                   EXISTS (
-                       SELECT 1 FROM social.friendships f
-                       WHERE f.user_low = dc.user_low AND f.user_high = dc.user_high
-                   ) AS still_friends
-            FROM social.conversations c
-            JOIN social.conversation_members m
-              ON m.conversation_id = c.id AND m.user_id = $2
-            LEFT JOIN social.direct_conversations dc
-              ON dc.conversation_id = c.id
-            WHERE c.id = $1
-            """,
-            conversation_id,
+    async def list_conversations(self, user_id, row_count, after_time, after_id):
+        order = " ORDER BY c.created_at DESC, c.id DESC LIMIT $2"
+        if after_time is None:
+            return await self.pool.fetch(
+                SELECT_CONVERSATION + order,
+                user_id,
+                row_count,
+            )
+        after = " WHERE (c.created_at < $3 OR (c.created_at = $3 AND c.id < $4))"
+        return await self.pool.fetch(
+            SELECT_CONVERSATION + after + order,
             user_id,
+            row_count,
+            after_time,
+            after_id,
         )
-        if row is None:
-            return None
-        if row["type"] == "group":
-            return {"can_read": True, "can_send": True}
-        return {"can_read": True, "can_send": bool(row["still_friends"])}
+
+    async def get_conversation(self, conversation_id, user_id):
+        return await self.pool.fetchrow(
+            SELECT_CONVERSATION + " WHERE c.id = $2",
+            user_id,
+            conversation_id,
+        )
+
+    async def list_conversation_members(self, conversation_id, row_count, after_name, after_id):
+        base = """
+            SELECT u.id, u.username
+            FROM social.conversation_members m
+            JOIN social.users u ON u.id = m.user_id
+            WHERE m.conversation_id = $1
+        """
+        order = " ORDER BY u.username, u.id LIMIT $2"
+        if after_name is None:
+            return await self.pool.fetch(base + order, conversation_id, row_count)
+        after = " AND (u.username > $3 OR (u.username = $3 AND u.id > $4))"
+        return await self.pool.fetch(
+            base + after + order,
+            conversation_id,
+            row_count,
+            after_name,
+            after_id,
+        )
 
 
 async def migrate():

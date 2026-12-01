@@ -255,7 +255,29 @@ async def list_conversations(
     cursor: str | None = Query(None),
     caller: User = Depends(current_user),
 ):
-    raise todo("#14 SOC5")
+    store = request.app.state.store
+
+    after_time = None
+    after_id = None
+    if cursor is not None:
+        values = decode_cursor(cursor, 2)
+        try:
+            after_time = datetime.fromisoformat(values[0])
+            after_id = UUID(values[1])
+        except (ValueError, TypeError):
+            raise invalid_cursor()
+
+    rows = await store.list_conversations(caller.id, limit + 1, after_time, after_id)
+
+    has_next_page = len(rows) > limit
+    if has_next_page:
+        rows = rows[:limit]
+
+    from .postgres import conversation_to_json
+
+    items = [conversation_to_json(row) for row in rows]
+    next_cursor = encode_cursor([rows[-1]["created_at"], rows[-1]["id"]]) if has_next_page else None
+    return {"items": items, "next_cursor": next_cursor}
 
 
 @public.get("/conversations/{conversation_id}")
@@ -264,7 +286,12 @@ async def get_conversation(
     conversation_id: UUID,
     caller: User = Depends(current_user),
 ):
-    raise todo("#14 SOC5")
+    from .postgres import conversation_to_json
+
+    row = await request.app.state.store.get_conversation(conversation_id, caller.id)
+    if row is None:
+        raise conversation_not_found()
+    return conversation_to_json(row)
 
 
 @public.get("/conversations/{conversation_id}/members")
@@ -275,4 +302,26 @@ async def list_conversation_members(
     cursor: str | None = Query(None),
     caller: User = Depends(current_user),
 ):
-    raise todo("#14 SOC5")
+    store = request.app.state.store
+    if await store.get_type_if_member(conversation_id, caller.id) is None:
+        raise conversation_not_found()
+
+    after_name = None
+    after_id = None
+    if cursor is not None:
+        values = decode_cursor(cursor, 2)
+        after_name = values[0]
+        try:
+            after_id = UUID(values[1])
+        except ValueError:
+            raise invalid_cursor()
+
+    rows = await store.list_conversation_members(conversation_id, limit + 1, after_name, after_id)
+
+    has_next_page = len(rows) > limit
+    if has_next_page:
+        rows = rows[:limit]
+
+    items = [{"id": str(row["id"]), "username": row["username"]} for row in rows]
+    next_cursor = encode_cursor([rows[-1]["username"], rows[-1]["id"]]) if has_next_page else None
+    return {"items": items, "next_cursor": next_cursor}

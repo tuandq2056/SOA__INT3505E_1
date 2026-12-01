@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test --project=full-live-e2e",
     "mock": "prism mock ../contracts/openapi.yaml -h 127.0.0.1 -p 4010"
   },
   "dependencies": {

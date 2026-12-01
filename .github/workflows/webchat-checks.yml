@@ -102,11 +102,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run API integration suite
+      - name: Run API and live UI E2E integration suite
         if: hashFiles('webchat/apitest/run.sh') != ''
         run: |
           chmod +x apitest/run.sh
-          KEEP_STACK=1 RUN_FULL_E2E=1 apitest/run.sh
+          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 apitest/run.sh
       - name: Teardown stack
         if: always()
         run: |
