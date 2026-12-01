@@ -131,6 +131,66 @@ class Postgres:
             status,
         )
 
+    async def lock_friendship(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        row = await db.fetchrow(
+            "SELECT 1 FROM social.friendships WHERE user_low = $1 AND user_high = $2 FOR UPDATE",
+            low,
+            high,
+        )
+        return row is not None
+
+    async def find_direct_conversation(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        conversation_id = await db.fetchval(
+            "SELECT conversation_id FROM social.direct_conversations WHERE user_low = $1 AND user_high = $2",
+            low,
+            high,
+        )
+        return conversation_id
+
+    async def create_direct_conversation(self, db, creator_id, friend_id):
+        conversation_id = uuid.uuid4()
+        low, high = sort_pair(creator_id, friend_id)
+
+        await db.execute(
+            "INSERT INTO social.conversations (id, type, created_by) VALUES ($1, 'direct', $2)",
+            conversation_id,
+            creator_id,
+        )
+        await db.execute(
+            "INSERT INTO social.direct_conversations (conversation_id, user_low, user_high) VALUES ($1, $2, $3)",
+            conversation_id,
+            low,
+            high,
+        )
+        await db.execute(
+            "INSERT INTO social.conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3)",
+            conversation_id,
+            creator_id,
+            friend_id,
+        )
+        return conversation_id
+
+    async def get_direct_conversation(self, conversation_id, viewer_id):
+        row = await self.pool.fetchrow(
+            """
+            SELECT c.id, c.created_at, peer.id AS peer_id, peer.username AS peer_name
+            FROM social.conversations c
+            JOIN social.conversation_members m ON m.conversation_id = c.id
+            JOIN social.users peer ON peer.id = m.user_id
+            WHERE c.id = $1 AND m.user_id != $2
+            """,
+            conversation_id,
+            viewer_id,
+        )
+        return {
+            "id": str(row["id"]),
+            "type": "direct",
+            "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
+            "created_at": to_utc_text(row["created_at"]),
+        }
+
     async def add_friendship(self, db, user_a, user_b):
         low, high = sort_pair(user_a, user_b)
         await db.execute(

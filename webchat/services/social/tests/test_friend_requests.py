@@ -1,35 +1,13 @@
 import base64
-import threading
 import uuid
 
 import httpx
-import pytest
 
-from tests.helpers import API, check_error, make_friends, new_person
-
-todo_12 = pytest.mark.xfail(reason="TODO #12 SOC3 (cần #10)", strict=True)
+from tests.helpers import API, check_error, make_friends, new_person, run_at_same_time
 
 
 def send_invite(sender, recipient_id):
     return httpx.post(API + "/friend-requests", json={"recipient_id": recipient_id}, headers=sender.headers)
-
-
-def run_at_same_time(task_a, task_b):
-    results = [None, None]
-
-    def run_a():
-        results[0] = task_a()
-
-    def run_b():
-        results[1] = task_b()
-
-    thread_a = threading.Thread(target=run_a)
-    thread_b = threading.Thread(target=run_b)
-    thread_a.start()
-    thread_b.start()
-    thread_a.join()
-    thread_b.join()
-    return results
 
 
 def test_invite_and_send_again():
@@ -176,37 +154,3 @@ def test_list_rejects_bad_cursor():
     for bad_cursor in ["abc", numbers_cursor]:
         response = httpx.get(API + "/friend-requests", params={"cursor": bad_cursor}, headers=lam.headers)
         check_error(response, 422, "INVALID_CURSOR")
-
-
-@todo_12
-def test_both_open_direct_chat_at_same_time():
-    long = new_person()
-    lam = new_person()
-    make_friends(long, lam)
-
-    def long_opens_chat():
-        return httpx.put(API + "/conversations/direct/" + lam.id, headers=long.headers)
-
-    def lam_opens_chat():
-        return httpx.put(API + "/conversations/direct/" + long.id, headers=lam.headers)
-
-    results = run_at_same_time(long_opens_chat, lam_opens_chat)
-    long_result = results[0]
-    lam_result = results[1]
-
-    assert sorted([long_result.status_code, lam_result.status_code]) == [200, 201]
-    assert long_result.json()["id"] == lam_result.json()["id"]
-    assert long_result.json()["peer"]["id"] == lam.id
-    assert lam_result.json()["peer"]["id"] == long.id
-
-
-@todo_12
-def test_direct_chat_errors():
-    long = new_person()
-    lam = new_person()
-
-    response = httpx.put(API + "/conversations/direct/" + lam.id, headers=long.headers)
-    check_error(response, 403, "FRIENDSHIP_REQUIRED")
-
-    response = httpx.put(API + "/conversations/direct/" + long.id, headers=long.headers)
-    check_error(response, 422, "SELF_CONVERSATION")

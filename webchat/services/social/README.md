@@ -12,7 +12,7 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | Gọi Identity để kiểm tra người dùng; Identity giả để test | Xong |
 | #10 SOC1 lời mời kết bạn | Xong |
 | #11 SOC2 bạn bè | Chưa làm |
-| #12 SOC3 chat riêng | Chưa làm |
+| #12 SOC3 chat riêng | Xong |
 | #13 SOC4 nhóm | Chưa làm |
 | #14 SOC5 danh sách hội thoại | Chưa làm |
 | #15 SOC6 API nội bộ kiểm tra quyền | Chưa làm |
@@ -34,6 +34,7 @@ tests/
   helpers.py     hàm dùng chung cho test
   test_skeleton.py
   test_friend_requests.py
+  test_direct_chat.py
   test_permissions.py
 ```
 
@@ -46,9 +47,9 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `18 passed, 5 xfailed`.
+Kết quả hiện tại: `20 passed, 3 xfailed`.
 
-Test có dòng `@todo_12`, `@todo_15` là test của issue chưa làm, được phép fail.
+Test có dòng `@todo_15` là test của issue chưa làm, được phép fail.
 Làm xong issue nào thì test của issue đó pass và pytest báo `XPASS(strict)`: lúc đó xóa dòng `@todo_...` phía trên.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.

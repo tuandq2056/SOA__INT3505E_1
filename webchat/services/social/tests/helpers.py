@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 import uuid
 
@@ -75,6 +76,24 @@ def open_direct_chat(person_a, person_b):
     response = httpx.put(API + "/conversations/direct/" + person_b.id, headers=person_a.headers)
     assert response.status_code in (200, 201), response.text
     return response.json()["id"]
+
+
+def run_at_same_time(task_a, task_b):
+    results = [None, None]
+
+    def run_a():
+        results[0] = task_a()
+
+    def run_b():
+        results[1] = task_b()
+
+    thread_a = threading.Thread(target=run_a)
+    thread_b = threading.Thread(target=run_b)
+    thread_a.start()
+    thread_b.start()
+    thread_a.join()
+    thread_b.join()
+    return results
 
 
 def get_permissions(conversation_id, person):

@@ -173,7 +173,27 @@ async def put_direct_conversation(
     friend_id: UUID,
     caller: User = Depends(current_user),
 ):
-    raise todo("#12 SOC3")
+    store = request.app.state.store
+
+    if friend_id == caller.id:
+        raise SocialError("SELF_CONVERSATION", 422, "Không thể tự mở chat với chính mình.")
+
+    async with store.pool.acquire() as db:
+        async with db.transaction():
+            is_friend = await store.lock_friendship(db, caller.id, friend_id)
+            if not is_friend:
+                raise SocialError("FRIENDSHIP_REQUIRED", 403, "Hai người chưa là bạn.")
+
+            conversation_id = await store.find_direct_conversation(db, caller.id, friend_id)
+            created = False
+            if conversation_id is None:
+                conversation_id = await store.create_direct_conversation(db, caller.id, friend_id)
+                created = True
+
+    conversation = await store.get_direct_conversation(conversation_id, caller.id)
+    if created:
+        return JSONResponse(conversation, status_code=201)
+    return conversation
 
 
 @public.post("/conversations/groups")
