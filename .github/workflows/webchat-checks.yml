@@ -47,7 +47,7 @@ jobs:
 
       - name: Backend lint and unit tests
         run: |
-          for dir in identity social chat services/identity services/social services/chat; do
+          for dir in identity social chat; do
             if [ -d "$dir/tests" ] && [ -f "$dir/requirements.txt" ]; then
               echo "::group::$dir"
               python -m pip install -r "$dir/requirements.txt"
