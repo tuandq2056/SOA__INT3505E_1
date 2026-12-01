@@ -11,6 +11,7 @@ from .domain import (
     GroupCreate,
     SocialError,
     User,
+    conversation_not_found,
     decode_cursor,
     encode_cursor,
     todo,
@@ -30,7 +31,18 @@ async def internal_get_permissions(
     user_id: UUID,
     caller_service: str = Depends(chat_service),
 ):
-    raise todo("#15 SOC6")
+    store = request.app.state.store
+
+    conversation_type = await store.get_type_if_member(conversation_id, user_id)
+    if conversation_type is None:
+        raise conversation_not_found()
+
+    if conversation_type == "group":
+        return {"can_read": True, "can_send": True}
+
+    person_a, person_b = await store.get_direct_chat_people(conversation_id)
+    still_friends = await store.are_friends(person_a, person_b)
+    return {"can_read": True, "can_send": still_friends}
 
 
 @public.post("/friend-requests")

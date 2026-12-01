@@ -191,6 +191,26 @@ class Postgres:
             "created_at": to_utc_text(row["created_at"]),
         }
 
+    async def get_type_if_member(self, conversation_id, member_id):
+        conversation_type = await self.pool.fetchval(
+            """
+            SELECT c.type
+            FROM social.conversations c
+            JOIN social.conversation_members m ON m.conversation_id = c.id
+            WHERE c.id = $1 AND m.user_id = $2
+            """,
+            conversation_id,
+            member_id,
+        )
+        return conversation_type
+
+    async def get_direct_chat_people(self, conversation_id):
+        row = await self.pool.fetchrow(
+            "SELECT user_low, user_high FROM social.direct_conversations WHERE conversation_id = $1",
+            conversation_id,
+        )
+        return row["user_low"], row["user_high"]
+
     async def add_friendship(self, db, user_a, user_b):
         low, high = sort_pair(user_a, user_b)
         await db.execute(

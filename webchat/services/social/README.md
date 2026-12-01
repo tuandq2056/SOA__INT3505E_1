@@ -15,7 +15,7 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | #12 SOC3 chat riêng | Xong |
 | #13 SOC4 nhóm | Chưa làm |
 | #14 SOC5 danh sách hội thoại | Chưa làm |
-| #15 SOC6 API nội bộ kiểm tra quyền | Chưa làm |
+| #15 SOC6 API nội bộ kiểm tra quyền | Xong |
 
 Endpoint chưa làm trả `501 NOT_IMPLEMENTED`.
 
@@ -47,9 +47,9 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `20 passed, 3 xfailed`.
+Kết quả hiện tại: `22 passed, 1 xfailed`.
 
-Test có dòng `@todo_15` là test của issue chưa làm, được phép fail.
+Test có dòng `@todo_11` là test của issue chưa làm, được phép fail.
 Làm xong issue nào thì test của issue đó pass và pytest báo `XPASS(strict)`: lúc đó xóa dòng `@todo_...` phía trên.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.
