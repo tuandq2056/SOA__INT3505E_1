@@ -52,9 +52,6 @@ if [ "$START_COMPOSE" = "1" ] || { [ "$START_COMPOSE" = "auto" ] && ! check_heal
 fi
 
 wait_for_service "http://localhost:8080/healthz" "gateway"
-wait_for_service "http://localhost:8001/healthz" "identity"
-wait_for_service "http://localhost:8002/healthz" "social"
-wait_for_service "http://localhost:8003/healthz" "chat"
 
 # Verify Gateway blocks /internal/ routes
 internal_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/internal/v1/users/00000000-0000-4000-8000-000000000000)
