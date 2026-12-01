@@ -1,16 +1,12 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager, suppress
-from uuid import uuid4
 
 import asyncpg
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException
 
-from .domain import ChatError, unavailable
+from .error_handlers import register_error_handlers
 from .media import Objects, router
 from .postgres import Postgres, relay
 from .security import SocialPermissions, Tokens
@@ -37,37 +33,18 @@ async def lifespan(app):
                     await worker
 
 
-app = FastAPI(title="WebChat Chat", lifespan=lifespan)
-app.include_router(router)
-app.add_api_websocket_route("/ws/v1/chat", chat_socket)
-
-
-@app.get("/health/ready")
-async def ready():
-    await app.state.store.pool.fetchval("SELECT 1 FROM chat.outbox LIMIT 1")
+async def ready(request: Request):
+    await request.app.state.store.pool.fetchval("SELECT 1 FROM chat.outbox LIMIT 1")
     return {"status": "ready"}
 
 
-@app.exception_handler(ChatError)
-async def error_response(request: Request, error: ChatError):
-    return JSONResponse({"request_id": str(uuid4()), "error": {"code": error.code, "message": str(error)}},
-                        status_code=error.status)
+def create_app() -> FastAPI:
+    app = FastAPI(title="WebChat Chat", lifespan=lifespan)
+    app.include_router(router)
+    app.add_api_websocket_route("/ws/v1/chat", chat_socket)
+    app.add_api_route("/health/ready", ready, methods=["GET"])
+    register_error_handlers(app)
+    return app
 
 
-@app.exception_handler(RequestValidationError)
-async def invalid_request(request, error):
-    return await error_response(request, ChatError("VALIDATION_ERROR", 422, "Invalid request parameters."))
-
-
-@app.exception_handler(HTTPException)
-async def invalid_http(request, error):
-    if error.status_code == 400:
-        return await invalid_request(request, error)
-    return await error_response(request, ChatError("NOT_FOUND", error.status_code, str(error.detail)))
-
-
-@app.exception_handler(asyncpg.PostgresError)
-@app.exception_handler(OSError)
-@app.exception_handler(TimeoutError)
-async def storage_error(request, error):
-    return await error_response(request, unavailable())
+app = create_app()

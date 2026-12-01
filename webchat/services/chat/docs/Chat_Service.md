@@ -96,9 +96,10 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 | `app/application.py` | Hai cổng ra và ca sử dụng `send_message` thực hiện kiểm quyền trước lưu. |
 | `app/security.py` | Xác thực JWT người dùng, ký token Chat → Social và đọc quyền qua HTTP. |
 | `app/socket.py` | Vòng đời WebSocket, xác thực, subscribe/unsubscribe, định tuyến ACK, đăng ký phòng và fan-out. |
-| `app/postgres.py`, `app/schema.sql` | Migration, transaction ghi tin, replay, truy vấn counter, dựng Message và worker outbox. |
+| `app/postgres.py` | Transaction ghi tin, replay, truy vấn counter, dựng Message và worker outbox qua asyncpg. |
+| `app/models.py`, `migrations/versions/` | Model SQLAlchemy và các revision Alembic cho schema `chat`. |
 | `app/media.py` | Upload/download REST, kiểm tra metadata và adapter MinIO. |
-| `app/main.py` | Ghép adapter, pool DB/HTTP, vòng đời worker, readiness và chuyển lỗi REST về ErrorResponse. |
+| `app/main.py`, `app/error_handlers.py` | Factory `create_app()` ghép adapter, quản lý vòng đời worker và đăng ký handler toàn cục cho lỗi HTTP. |
 | `Dockerfile`, `requirements.txt` | Image chạy Chat và các target riêng cho test. Image chạy thật dùng user `chat`. |
 | `compose.yaml`, `.env.example`, `deploy/` | PostgreSQL, MinIO, migration, Chat và gateway Nginx. Dockerfile MinIO cài gói server từ Alpine. |
 | `compose.test.yaml`, `tests/test.env`, `tests/social.py`, `tests/helpers.py` | Stack kiểm thử biệt lập, JWT mẫu, fixture HTTP kiểm tra chữ ký token dịch vụ, client WebSocket và dữ liệu test. |
@@ -107,7 +108,7 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 
 ## Kiểm thử
 
-Ngày 01/12/2026, bộ kiểm thử trả `40 passed in 12.79s` trên Docker Desktop, gồm 12 unit, 2 integration, 15 contract và 11 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
+Ngày 01/12/2026, bộ kiểm thử trả `43 passed, 1 warning in 14.76s` trên Docker Desktop, gồm 14 unit, 3 integration, 15 contract và 11 E2E. Client qua Nginx kiểm tra mã đóng WebSocket, giới hạn UTF-8 và phản hồi khi Social từ chối quyền đọc. Hai phiên Chromium nhận hai ACK riêng với `seq` 1 và 2. Ca ép PostgreSQL từ chối commit nhận lỗi trên socket gửi, không phát `message.created` và retry lấy lại `seq=1`. Bộ test dùng JWT cấp cho dữ liệu mẫu và một HTTP fixture cho Social.
 
 Từ gốc repo trên PowerShell, dùng Docker Desktop với Linux containers và Docker Compose v2. Project QA có database, volume MinIO và cổng gateway riêng. Bộ kiểm thử có tạo trigger lỗi có chủ đích trong database QA.
 
@@ -168,13 +169,29 @@ const send = () => emit("message.send", {
 
 ## Triển khai
 
+### Migration có phiên bản
+
+Compose chạy `alembic upgrade head` trước khi khởi động Chat. Revision đầu tiên `0001_chat_baseline` tạo bảng trên database mới hoặc tiếp nhận các bảng do `app/schema.sql` ở bản cũ tạo, giữ dữ liệu tại chỗ. Bảng `chat.alembic_version` lưu revision hiện tại. Chuỗi thay đổi nằm trong `migrations/versions/`.
+
+Từ thư mục `webchat/services/chat`, cài `requirements.txt` và đặt `DATABASE_URL` trỏ tới database phát triển để dùng các lệnh sau.
+
+```bash
+python -m alembic history       # Liệt kê các revision trong mã nguồn
+python -m alembic current       # Xem revision đã áp dụng cho database
+python -m alembic upgrade head  # Áp dụng các revision còn thiếu
+```
+
+Khi thay đổi cấu trúc bảng, sửa model trong `app/models.py`, chạy `python -m alembic revision --autogenerate -m "mo ta thay doi"`, kiểm tra cả `upgrade()` và `downgrade()` rồi commit file mới. Dùng `python -m alembic check` sau khi nâng cấp để kiểm tra khác biệt Alembic phát hiện giữa database và model. Lệnh `downgrade base` sẽ xóa cả bốn bảng và dữ liệu Chat, kể cả dữ liệu từ bản cũ.
+
+### Chạy dịch vụ
+
 Compose trên phục vụ demo một máy và chỉ bind gateway vào loopback. Khi tích hợp vào hạ tầng chung, build target `runtime`, dùng tài khoản DB có quyền trên schema `chat`, chạy migration một lần rồi chạy một replica, một worker. Cấp bucket riêng cùng credential đọc/ghi cho Chat. Bucket có thể được tạo trước, hoặc adapter sẽ tạo trong lần ghi đầu nếu credential được cấp quyền.
 
 Ví dụ sau chạy từ `webchat/services/chat` trên máy Docker đã có network nội bộ `webchat`, PostgreSQL, MinIO, Social và gateway chung. Tạo file môi trường triển khai riêng ở ngoài repo, gồm `DATABASE_URL`, ba biến `CHAT_*JWT*`, `SOCIAL_BASE_URL`, `MINIO_ENDPOINT` (host:port), `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` và `MINIO_TLS=true` khi endpoint S3 dùng HTTPS. Dùng credential có quyền DDL cho bước migration và credential DML cho tiến trình Chat nếu hạ tầng phân quyền riêng.
 
 ```bash
 docker build --target runtime -t webchat/chat:send-v1 .
-docker run --rm --network webchat --env-file /etc/webchat/chat-migrate.env webchat/chat:send-v1 python -m app.postgres
+docker run --rm --network webchat --env-file /etc/webchat/chat-migrate.env webchat/chat:send-v1 alembic upgrade head
 docker run -d --name chat --restart unless-stopped --network webchat --env-file /etc/webchat/chat.env webchat/chat:send-v1
 ```
 

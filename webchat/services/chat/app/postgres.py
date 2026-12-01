@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 from datetime import timezone
 from pathlib import Path
 from uuid import uuid4
@@ -108,12 +107,11 @@ async def relay(store, publish, wake):
 
 
 async def migrate():
-    db = await asyncpg.connect(os.environ["DATABASE_URL"])
-    try:
-        async with db.transaction():
-            await db.execute(Path(__file__).with_name("schema.sql").read_text())
-    finally:
-        await db.close()
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    await asyncio.to_thread(command.upgrade, config, "head")
 
 
 if __name__ == "__main__":

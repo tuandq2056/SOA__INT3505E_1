@@ -5,12 +5,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libmagic
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home chat
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--ws-max-size", "32768"]
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--ws-max-size", "32768"]
 
 FROM base AS tests
 RUN apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/*
 COPY tests/requirements.txt test-requirements.txt
 RUN pip install --no-cache-dir -r test-requirements.txt
+COPY alembic.ini .
+COPY migrations ./migrations
 COPY app ./app
 COPY tests ./tests
 USER chat
@@ -21,5 +23,7 @@ COPY tests/__init__.py tests/social.py ./tests/
 USER chat
 
 FROM base AS runtime
+COPY alembic.ini .
+COPY migrations ./migrations
 COPY app ./app
 USER chat
