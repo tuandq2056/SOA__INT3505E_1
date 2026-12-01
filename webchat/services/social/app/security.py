@@ -1,4 +1,3 @@
-# Ba loại token: người dùng gọi /api/v1, Chat gọi /internal/v1, Social gọi Identity.
 import os
 import time
 from uuid import UUID

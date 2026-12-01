@@ -32,6 +32,16 @@ SELECT_FRIEND_REQUEST = """
     JOIN social.users recipient ON recipient.id = r.recipient_id
 """
 
+SELECT_FRIENDS = """
+    SELECT u.id, u.username
+    FROM social.users u
+    WHERE u.id IN (
+        SELECT user_high FROM social.friendships WHERE user_low = $1
+        UNION ALL
+        SELECT user_low FROM social.friendships WHERE user_high = $1
+    )
+"""
+
 
 class Postgres:
     def __init__(self, pool):
@@ -190,6 +200,54 @@ class Postgres:
             "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
             "created_at": to_utc_text(row["created_at"]),
         }
+
+    async def get_type_if_member(self, conversation_id, member_id):
+        conversation_type = await self.pool.fetchval(
+            """
+            SELECT c.type
+            FROM social.conversations c
+            JOIN social.conversation_members m ON m.conversation_id = c.id
+            WHERE c.id = $1 AND m.user_id = $2
+            """,
+            conversation_id,
+            member_id,
+        )
+        return conversation_type
+
+    async def get_direct_chat_people(self, conversation_id):
+        row = await self.pool.fetchrow(
+            "SELECT user_low, user_high FROM social.direct_conversations WHERE conversation_id = $1",
+            conversation_id,
+        )
+        return row["user_low"], row["user_high"]
+
+    async def list_friends(self, user_id, row_count, after_name, after_id):
+        order = " ORDER BY u.username, u.id LIMIT $2"
+
+        if after_name is None:
+            rows = await self.pool.fetch(
+                SELECT_FRIENDS + order,
+                user_id,
+                row_count,
+            )
+        else:
+            after = " AND (u.username > $3 OR (u.username = $3 AND u.id > $4))"
+            rows = await self.pool.fetch(
+                SELECT_FRIENDS + after + order,
+                user_id,
+                row_count,
+                after_name,
+                after_id,
+            )
+        return rows
+
+    async def remove_friendship(self, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        await self.pool.execute(
+            "DELETE FROM social.friendships WHERE user_low = $1 AND user_high = $2",
+            low,
+            high,
+        )
 
     async def add_friendship(self, db, user_a, user_b):
         low, high = sort_pair(user_a, user_b)

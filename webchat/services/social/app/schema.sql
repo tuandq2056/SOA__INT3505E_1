@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS social.friendships (
     CHECK (user_low < user_high)
 );
 
+CREATE INDEX IF NOT EXISTS friendships_by_high ON social.friendships (user_high);
+
 CREATE TABLE IF NOT EXISTS social.conversations (
     id         uuid PRIMARY KEY,
     type       text NOT NULL,
