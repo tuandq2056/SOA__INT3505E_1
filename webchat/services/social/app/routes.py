@@ -1,0 +1,119 @@
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+
+from .domain import FriendRequestCreate, FriendRequestDecision, GroupCreate, User, todo
+from .security import chat_service, current_user
+
+public = APIRouter(prefix="/api/v1", tags=["Social"])
+internal = APIRouter(prefix="/internal/v1", tags=["Internal"])
+
+
+@internal.get("/conversations/{conversation_id}/members/{user_id}/permissions")
+async def internal_get_permissions(
+    request: Request,
+    conversation_id: UUID,
+    user_id: UUID,
+    caller_service: str = Depends(chat_service),
+):
+    raise todo("#15 SOC6")
+
+
+@public.post("/friend-requests")
+async def create_friend_request(
+    request: Request,
+    body: FriendRequestCreate,
+    caller: User = Depends(current_user),
+):
+    raise todo("#10 SOC1")
+
+
+@public.get("/friend-requests")
+async def list_friend_requests(
+    request: Request,
+    direction: Literal["incoming", "outgoing"] = "incoming",
+    status: Literal["pending", "accepted", "declined", "cancelled"] = "pending",
+    limit: int = Query(30, ge=1, le=100),
+    cursor: str | None = Query(None),
+    caller: User = Depends(current_user),
+):
+    raise todo("#10 SOC1")
+
+
+@public.patch("/friend-requests/{request_id}")
+async def decide_friend_request(
+    request: Request,
+    request_id: UUID,
+    body: FriendRequestDecision,
+    caller: User = Depends(current_user),
+):
+    raise todo("#10 SOC1")
+
+
+@public.get("/friends")
+async def list_friends(
+    request: Request,
+    limit: int = Query(30, ge=1, le=100),
+    cursor: str | None = Query(None),
+    caller: User = Depends(current_user),
+):
+    raise todo("#11 SOC2")
+
+
+@public.delete("/friends/{friend_id}", status_code=204)
+async def delete_friend(
+    request: Request,
+    friend_id: UUID,
+    caller: User = Depends(current_user),
+):
+    raise todo("#11 SOC2")
+
+
+@public.put("/conversations/direct/{friend_id}")
+async def put_direct_conversation(
+    request: Request,
+    friend_id: UUID,
+    caller: User = Depends(current_user),
+):
+    raise todo("#12 SOC3")
+
+
+@public.post("/conversations/groups")
+async def create_group_conversation(
+    request: Request,
+    body: GroupCreate,
+    idempotency_key: UUID = Header(),
+    caller: User = Depends(current_user),
+):
+    raise todo("#13 SOC4")
+
+
+@public.get("/conversations")
+async def list_conversations(
+    request: Request,
+    limit: int = Query(30, ge=1, le=100),
+    cursor: str | None = Query(None),
+    caller: User = Depends(current_user),
+):
+    raise todo("#14 SOC5")
+
+
+@public.get("/conversations/{conversation_id}")
+async def get_conversation(
+    request: Request,
+    conversation_id: UUID,
+    caller: User = Depends(current_user),
+):
+    raise todo("#14 SOC5")
+
+
+@public.get("/conversations/{conversation_id}/members")
+async def list_conversation_members(
+    request: Request,
+    conversation_id: UUID,
+    limit: int = Query(30, ge=1, le=100),
+    cursor: str | None = Query(None),
+    caller: User = Depends(current_user),
+):
+    raise todo("#14 SOC5")
