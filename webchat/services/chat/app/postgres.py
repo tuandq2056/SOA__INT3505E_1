@@ -10,6 +10,17 @@ import asyncpg
 from .domain import ChatError, Media, Send, User
 
 
+READ_STATE_SQL = """
+    SELECT marker.last_read_seq,
+           COALESCE((SELECT last_seq FROM chat.conversation_counter WHERE conversation_id = $1), 0) AS latest_seq,
+           (SELECT count(*) FROM chat.messages
+            WHERE conversation_id = $1 AND seq > marker.last_read_seq
+              AND sender_id <> $2 AND content->>'type' = 'text') AS unread_text_count
+    FROM (SELECT COALESCE((SELECT last_read_seq FROM chat.read_markers
+                           WHERE conversation_id = $1 AND user_id = $2), 0) AS last_read_seq) AS marker
+"""
+
+
 def utc(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -35,6 +46,26 @@ class Postgres:
 
     async def latest(self, room):
         return await self.pool.fetchval("SELECT last_seq FROM chat.conversation_counter WHERE conversation_id=$1", room) or 0
+
+    async def read_state(self, room, user_id):
+        return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
+
+    async def advance_read_state(self, room, user_id, through_seq):
+        # Zero is already covered by every marker, including the default in an empty room.
+        if through_seq == 0:
+            return await self.read_state(room, user_id)
+        async with self.pool.acquire() as db, db.transaction():
+            updated = await db.fetchval("""
+                INSERT INTO chat.read_markers AS marker (conversation_id, user_id, last_read_seq)
+                SELECT conversation_id, $2, $3::bigint FROM chat.conversation_counter
+                WHERE conversation_id = $1 AND last_seq >= $3
+                ON CONFLICT (conversation_id, user_id) DO UPDATE
+                    SET last_read_seq = GREATEST(marker.last_read_seq, EXCLUDED.last_read_seq)
+                RETURNING last_read_seq
+            """, room, user_id, through_seq)
+            if updated is None:
+                raise ChatError("READ_AHEAD", 422, "through_seq exceeds latest_seq.")
+            return dict(await db.fetchrow(READ_STATE_SQL, room, user_id))
 
     async def save(self, user: User, command: Send):
         room = command.conversation_id

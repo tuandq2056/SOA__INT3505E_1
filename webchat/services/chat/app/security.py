@@ -2,11 +2,28 @@ import asyncio
 import os
 import time
 from uuid import UUID
+from typing import Annotated
 
 import httpx
 import jwt
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .domain import ChatError, User
+
+
+def require_member(permission: str):
+    async def authorize(request: Request, conversation_id: UUID,
+                        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]):
+        user = request.app.state.tokens.authenticate(credentials.credentials if credentials else "")
+        await request.app.state.permissions.require(conversation_id, user.id, permission)
+        return user
+
+    return authorize
+
+
+ReadMember = Annotated[User, Depends(require_member("can_read"))]
+SendMember = Annotated[User, Depends(require_member("can_send"))]
 
 
 class Tokens:

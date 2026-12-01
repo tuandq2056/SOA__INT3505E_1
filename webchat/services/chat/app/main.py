@@ -7,8 +7,9 @@ import httpx
 from fastapi import FastAPI, Request
 
 from .error_handlers import register_error_handlers
-from .media import Objects, router
+from .media import Objects, router as media_router
 from .postgres import Postgres, relay
+from .read_state import router as read_state_router
 from .security import SocialPermissions, Tokens
 from .socket import Rooms, chat_socket
 
@@ -40,7 +41,8 @@ async def ready(request: Request):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="WebChat Chat", lifespan=lifespan)
-    app.include_router(router)
+    app.include_router(media_router)
+    app.include_router(read_state_router)
     app.add_api_websocket_route("/ws/v1/chat", chat_socket)
     app.add_api_route("/health/ready", ready, methods=["GET"])
     register_error_handlers(app)

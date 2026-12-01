@@ -19,6 +19,7 @@ from urllib3.exceptions import HTTPError
 
 from .domain import ChatError, unavailable
 from .postgres import attachment
+from .security import ReadMember, SendMember
 
 router = APIRouter(prefix="/api/v1/conversations/{conversation_id}/attachments")
 LIMIT = {"audio": 10 * 1024**2, "file": 25 * 1024**2}
@@ -83,16 +84,8 @@ class Objects:
             obj.release_conn()
 
 
-async def authorize(request, room, permission):
-    scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
-    user = request.app.state.tokens.authenticate(bearer if scheme.lower() == "bearer" else "")
-    await request.app.state.permissions.require(room, user.id, permission)
-    return user
-
-
 @router.post("", status_code=201)
-async def upload(request: Request, conversation_id: UUID):
-    user = await authorize(request, conversation_id, "can_send")
+async def upload(request: Request, conversation_id: UUID, user: SendMember):
     async with request.form(max_files=2, max_fields=2) as form:
         kind, file = form.get("kind"), form.get("file")
         if (len(form.multi_items()) != 2 or kind not in ("audio", "file")
@@ -124,8 +117,7 @@ async def upload(request: Request, conversation_id: UUID):
 
 
 @router.get("/{attachment_id}/content")
-async def download(request: Request, conversation_id: UUID, attachment_id: UUID):
-    user = await authorize(request, conversation_id, "can_read")
+async def download(request: Request, conversation_id: UUID, attachment_id: UUID, user: ReadMember):
     row = await request.app.state.store.pool.fetchrow("""SELECT a.* FROM chat.attachments a
         WHERE a.id=$1 AND a.conversation_id=$2 AND ((a.uploader_id=$3 AND a.expires_at>now())
         OR EXISTS (SELECT 1 FROM chat.messages m WHERE m.attachment_id=a.id))""", attachment_id, conversation_id, user.id)

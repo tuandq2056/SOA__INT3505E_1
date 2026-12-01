@@ -17,6 +17,16 @@ class ConversationCounter(Base):
     last_seq: Mapped[int] = mapped_column(sa.BigInteger, server_default=sa.text("0"))
 
 
+class ReadMarker(Base):
+    __tablename__ = "read_markers"
+    __table_args__ = (sa.CheckConstraint("last_read_seq BETWEEN 0 AND 9007199254740991"),)
+
+    conversation_id: Mapped[UUID] = mapped_column(sa.ForeignKey("chat.conversation_counter.conversation_id"),
+                                                  primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(primary_key=True)
+    last_read_seq: Mapped[int] = mapped_column(sa.BigInteger)
+
+
 class Attachment(Base):
     __tablename__ = "attachments"
     __table_args__ = (
