@@ -6,7 +6,6 @@ import pytest
 
 from tests.helpers import API, check_error, make_friends, new_person
 
-todo_10 = pytest.mark.xfail(reason="TODO #10 SOC1", strict=True)
 todo_12 = pytest.mark.xfail(reason="TODO #12 SOC3 (cần #10)", strict=True)
 
 
@@ -73,7 +72,6 @@ def test_two_people_invite_each_other_at_same_time():
     assert codes == [201, 409]
 
 
-@todo_10
 def test_invite_errors():
     long = new_person()
     check_error(send_invite(long, long.id), 422, "SELF_INVITE")
@@ -84,7 +82,6 @@ def test_invite_errors():
     check_error(send_invite(long, lam.id), 409, "ALREADY_FRIENDS")
 
 
-@todo_10
 def test_only_recipient_can_accept():
     long = new_person()
     lam = new_person()
@@ -97,6 +94,24 @@ def test_only_recipient_can_accept():
     assert httpx.patch(url, json={"status": "accepted"}, headers=lam.headers).status_code == 200
 
     check_error(httpx.patch(url, json={"status": "cancelled"}, headers=long.headers), 409, "REQUEST_CLOSED")
+
+
+def test_cancel_and_accept_at_same_time():
+    long = new_person()
+    lam = new_person()
+    request_id = send_invite(long, lam.id).json()["id"]
+    url = API + "/friend-requests/" + request_id
+
+    def long_cancels():
+        return httpx.patch(url, json={"status": "cancelled"}, headers=long.headers)
+
+    def lam_accepts():
+        return httpx.patch(url, json={"status": "accepted"}, headers=lam.headers)
+
+    results = run_at_same_time(long_cancels, lam_accepts)
+
+    codes = sorted([results[0].status_code, results[1].status_code])
+    assert codes == [200, 409]
 
 
 @todo_12

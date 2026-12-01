@@ -77,7 +77,36 @@ async def decide_friend_request(
     body: FriendRequestDecision,
     caller: User = Depends(current_user),
 ):
-    raise todo("#10 SOC1")
+    store = request.app.state.store
+    decision = body.status
+
+    async with store.pool.acquire() as db:
+        async with db.transaction():
+            invite = await store.lock_friend_request(db, request_id)
+            if invite is None:
+                raise SocialError("REQUEST_NOT_FOUND", 404, "Không tìm thấy lời mời.")
+
+            is_sender = invite["sender_id"] == caller.id
+            is_recipient = invite["recipient_id"] == caller.id
+            if not is_sender and not is_recipient:
+                raise SocialError("REQUEST_NOT_FOUND", 404, "Không tìm thấy lời mời.")
+
+            if decision == "cancelled":
+                if not is_sender:
+                    raise SocialError("ACTION_FORBIDDEN", 403, "Chỉ người gửi được hủy lời mời.")
+            else:
+                if not is_recipient:
+                    raise SocialError("ACTION_FORBIDDEN", 403, "Chỉ người nhận được chấp nhận hoặc từ chối.")
+
+            if invite["status"] != "pending" and invite["status"] != decision:
+                raise SocialError("REQUEST_CLOSED", 409, "Lời mời đã được xử lý.")
+
+            if invite["status"] == "pending":
+                await store.set_request_status(db, request_id, decision)
+                if decision == "accepted":
+                    await store.add_friendship(db, invite["sender_id"], invite["recipient_id"])
+
+    return await store.get_friend_request(request_id)
 
 
 @public.get("/friends")

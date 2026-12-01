@@ -91,6 +91,28 @@ class Postgres:
             return None
         return friend_request_to_json(row)
 
+    async def lock_friend_request(self, db, request_id):
+        row = await db.fetchrow(
+            "SELECT sender_id, recipient_id, status FROM social.friend_requests WHERE id = $1 FOR UPDATE",
+            request_id,
+        )
+        return row
+
+    async def set_request_status(self, db, request_id, status):
+        await db.execute(
+            "UPDATE social.friend_requests SET status = $2, decided_at = now() WHERE id = $1",
+            request_id,
+            status,
+        )
+
+    async def add_friendship(self, db, user_a, user_b):
+        low, high = sort_pair(user_a, user_b)
+        await db.execute(
+            "INSERT INTO social.friendships (user_low, user_high) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            low,
+            high,
+        )
+
 
 async def migrate():
     app_folder = os.path.dirname(__file__)
