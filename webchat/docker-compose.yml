@@ -1,0 +1,120 @@
+services:
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-webchat_dev_password}
+    volumes:
+      - identity_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity -d identity"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  social-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: social
+      POSTGRES_USER: social
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-webchat_dev_password}
+    volumes:
+      - social_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U social -d social"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  chat-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: chat
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-webchat_dev_password}
+    volumes:
+      - chat_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  identity:
+    build:
+      context: ./identity
+    environment:
+      DATABASE_URL: postgresql+asyncpg://identity:${POSTGRES_PASSWORD:-webchat_dev_password}@identity-db:5432/identity
+      JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      GOOGLE_OAUTH_ENABLED: "false"
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  social:
+    build:
+      context: ./social
+    environment:
+      DATABASE_URL: postgresql+asyncpg://social:${POSTGRES_PASSWORD:-webchat_dev_password}@social-db:5432/social
+      JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      IDENTITY_BASE_URL: http://identity:8001
+    depends_on:
+      social-db:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  chat:
+    build:
+      context: ./chat
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chat:${POSTGRES_PASSWORD:-webchat_dev_password}@chat-db:5432/chat
+      JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
+      SOCIAL_BASE_URL: http://social:8002
+    depends_on:
+      chat-db:
+        condition: service_healthy
+      social:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/healthz')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build:
+      context: ./gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      identity:
+        condition: service_healthy
+      social:
+        condition: service_healthy
+      chat:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  identity_db_data:
+  social_db_data:
+  chat_db_data:

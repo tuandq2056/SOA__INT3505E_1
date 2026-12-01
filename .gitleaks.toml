@@ -1,0 +1,25 @@
+title = "WebChat SOA Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow documented local dev defaults and OpenAPI illustrative examples"
+paths = [
+  '''webchat/\.env\.example$''',
+  '''webchat/web/\.env\.example$''',
+  '''webchat/contracts/openapi\.yaml$''',
+  '''webchat/contracts/asyncapi(\.bundled)?\.yaml$''',
+  '''webchat/apitest/.*\.json$''',
+  '''webchat/(identity|social|chat)/tests/.*\.py$''',
+  '''webchat/(identity|social|chat)/app/config\.py$''',
+  '''webchat/identity/scripts/seed\.py$''',
+]
+stopwords = [
+  "dev-webchat-jwt-secret-change-me-32chars",
+  "dev-webchat-service-jwt-secret-change-me",
+  "example-signature",
+  "example-token",
+  "example123",
+  "example456",
+]

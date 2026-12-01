@@ -151,6 +151,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PublicUser' }
+              examples:
+                long:
+                  summary: The same Long profile used by the login and message examples
+                  value: { id: a1000000-0000-4000-8000-000000000001, username: long }
         '401':
           $ref: '#/components/responses/Unauthenticated'
 
@@ -624,6 +628,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConversationPage' }
+              examples:
+                longChats:
+                  summary: Long's direct conversation with Lâm
+                  value:
+                    items:
+                      - id: c1000000-0000-4000-8000-000000000001
+                        type: direct
+                        peer: { id: a1000000-0000-4000-8000-000000000002, username: lam }
+                        created_at: '2026-11-26T02:10:00Z'
+                    next_cursor: null
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -827,7 +841,7 @@ paths:
                         sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
                         created_at: '2026-11-26T14:47:30Z'
                         client_message_id: d1000000-0000-4000-8000-000000000012
-                        content: { type: text, text: Mà ai chạy Prism lúc demo vậy? }
+                        content: { type: text, text: 'Mà ai chạy Prism lúc demo vậy?' }
                       - id: e1000000-0000-4000-8000-000000000011
                         conversation_id: c1000000-0000-4000-8000-000000000001
                         seq: 11
@@ -843,6 +857,32 @@ paths:
                         client_message_id: d1000000-0000-4000-8000-000000000010
                         content: { type: text, text: "Lâm làm slide giúp mình nhé, tiện sửa luôn phần demo." }
                     has_more: true
+                identityDemo:
+                  summary: Frontend identity demo; compare each sender.id with GET /users/me
+                  value:
+                    items:
+                      - id: e1000000-0000-4000-8000-000000000012
+                        conversation_id: c1000000-0000-4000-8000-000000000001
+                        seq: 12
+                        sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                        created_at: '2026-11-26T14:47:30Z'
+                        client_message_id: d1000000-0000-4000-8000-000000000012
+                        content: { type: text, text: "Tuyệt, mình sẽ chạy Prism. Hẹn bạn ở buổi demo nhé!" }
+                      - id: e1000000-0000-4000-8000-000000000011
+                        conversation_id: c1000000-0000-4000-8000-000000000001
+                        seq: 11
+                        sender: { id: a1000000-0000-4000-8000-000000000002, username: lam }
+                        created_at: '2026-11-26T14:41:10Z'
+                        client_message_id: d1000000-0000-4000-8000-000000000011
+                        content: { type: text, text: "Được nhé! Mình đang chuẩn bị slide và phần giao diện Telegram." }
+                      - id: e1000000-0000-4000-8000-000000000010
+                        conversation_id: c1000000-0000-4000-8000-000000000001
+                        seq: 10
+                        sender: { id: a1000000-0000-4000-8000-000000000001, username: long }
+                        created_at: '2026-11-26T14:40:00Z'
+                        client_message_id: d1000000-0000-4000-8000-000000000010
+                        content: { type: text, text: "Lâm ơi, mình cùng chuẩn bị demo WebChat nhé?" }
+                    has_more: false
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
