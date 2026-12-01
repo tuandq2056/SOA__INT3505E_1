@@ -47,9 +47,20 @@ Prism là mock không lưu trạng thái: đăng ký không tạo tài khoản t
 - Mục **Bạn bè** trên thanh điều hướng: danh sách bạn bè có phân trang, lọc theo tên trong các trang đã tải, tìm người dùng theo username chính xác qua `GET /api/v1/users/by-username/{username}`.
 - Gửi lời mời kết bạn; xem lời mời đã nhận/đã gửi; chấp nhận, từ chối và hủy lời mời theo quyền của người gửi/người nhận. Xử lý lời mời ngược chiều qua `error.related_id`.
 - Bỏ kết bạn qua `DELETE /api/v1/friends/{friend_id}` và mở hội thoại riêng qua `PUT /api/v1/conversations/direct/{friend_id}`.
+- Chat text: Enter để gửi, Shift+Enter xuống dòng, tối đa 4.000 Unicode code points; trạng thái đang gửi/lỗi, gửi lại cùng `client_message_id`, chống ACK/push trùng và đồng bộ lịch sử khi kết nối lại.
+- Lấy mốc đọc/số tin văn bản chưa đọc; nút **Đánh dấu đã đọc** chỉ cập nhật tới phần đã tải trong snapshot server. Đây là mốc đọc của chính bạn, không phải biên nhận đã đọc của người bên kia.
+- **Tóm tắt tin chưa đọc** có nguồn và phạm vi snapshot; thao tác tóm tắt giữ nguyên mốc đọc, lỗi có thể thử lại.
 - Giao diện responsive, thông tin tài khoản, hiện/ẩn mật khẩu và điều hướng bằng bàn phím.
 
-Các phần gửi/nhận qua WebSocket, cập nhật mốc đọc và tóm tắt tin chưa đọc chưa được triển khai trong đợt này. Khung chat hiện dùng để đọc lịch sử và kiểm chứng danh tính người gửi. Xem [bảng đối chiếu hợp đồng frontend](../../docs/frontend-contract-coverage.md) để biết các thao tác đã có và còn thiếu.
+Frontend đã có luồng chat text, mốc đọc và tóm tắt. Cần chạy với Chat Service thật để kiểm chứng lưu trữ và trao đổi giữa hai tài khoản. Xem [bảng đối chiếu hợp đồng frontend](../../docs/frontend-contract-coverage.md) để biết các thao tác đã có và còn thiếu.
+
+## Demo chat và chế độ WebSocket
+
+Ở `VITE_API_MODE=mock`, Prism tiếp tục phục vụ REST. Vì Prism không hỗ trợ WebSocket, phần gửi tin dùng bộ mô phỏng giao thức trong bộ nhớ tab, có thông báo rõ trên giao diện. Bộ mô phỏng chỉ xác nhận tin của chính người dùng, không tạo câu trả lời giả từ bạn bè. Tin gửi được giữ khi chuyển qua lại giữa Bạn bè và Tin nhắn trong cùng phiên; tải lại trang hoặc đăng xuất sẽ xóa các tin demo. Các tab không đồng bộ tin với nhau và bộ mô phỏng không kiểm chứng quyền kết bạn trên backend.
+
+Trong hội thoại `lam`, REST mẫu cho Long có mốc đọc 10, snapshot 12 và một tin văn bản chưa đọc của Lâm ở seq 11. Tóm tắt dùng đúng nguồn này và không đánh dấu đã đọc. Nút đánh dấu gửi `{ "through_seq": 12 }`. Snapshot REST của Prism vẫn cố định dù bộ mô phỏng trong tab có thêm tin riêng; giao diện không đẩy mốc đọc vượt snapshot đó. Cần khởi động lại Prism sau khi cập nhật các example trong hợp đồng.
+
+Ở `VITE_API_MODE=live`, frontend dùng WebSocket trình duyệt với đường dẫn mặc định `/ws/v1/chat` trên origin API (HTTP → WS, HTTPS → WSS). `access_token` được gửi qua frame `session.authenticate`; URL không chứa token. Sau `session.ready`, client subscribe, lấy phần lịch sử thiếu tới `latest_seq`, gộp theo `message.id` và hiển thị theo `seq`. Mất kết nối có retry giới hạn; tin chưa được xác nhận giữ nguyên `client_message_id` khi gửi lại. ACK timeout hoặc lỗi cho phép retry hiển thị nút gửi lại; lỗi không cho retry hiển thị nguyên nhân.
 
 ## Demo các luồng bạn bè
 
@@ -72,9 +83,13 @@ Sửa `webchat/web/.env`, rồi khởi động lại Vite:
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8080
 VITE_API_MODE=live
+# Tùy chọn nếu WebSocket dùng origin riêng:
+# VITE_WS_URL=ws://localhost:8080/ws/v1/chat
 ```
 
 `VITE_API_BASE_URL` là địa chỉ gốc **không kèm `/api/v1`**. Để trống giá trị nếu phục vụ frontend/API cùng origin. Backend hoặc gateway cần cho phép CORS từ origin frontend và các header `Authorization`, `Content-Type` khi chạy khác origin.
+
+`VITE_WS_URL`, nếu đặt, phải là URL `ws://` hoặc `wss://` không có thông tin đăng nhập, query hay fragment. Gateway cần hỗ trợ WebSocket Upgrade. Việc đổi sang `live` cần backend Identity/Social/Chat hoạt động đúng hợp đồng.
 
 Trong chế độ `mock`, các request chọn example tương ứng bằng header `Prefer` (hồ sơ, lời mời vào/ra, quyết định và hội thoại riêng). Lịch sử Long–Lâm dùng `identityDemo`; các hội thoại demo khác dùng `emptyHistory`. Chế độ `live` không gửi header này. Các example được bổ sung trong hợp đồng để có ID nhất quán; không thay đổi schema hay example lịch sử mặc định của demo tuần 12.
 
@@ -88,13 +103,14 @@ npm.cmd --prefix webchat/web test            # API, session và vòng đời Aut
 npm.cmd --prefix webchat/web run test:e2e    # Chrome desktop/mobile, Prism + Vite thật
 ```
 
-E2E sử dụng Google Chrome đã cài trên máy, tự bật Prism ở cổng **4011** và Vite ở cổng **5174** để tách khỏi phiên phát triển 4010/5173. Hai cổng thử nghiệm cần còn trống; có thể đổi bằng biến môi trường `WEBCHAT_E2E_API_PORT` và `WEBCHAT_E2E_WEB_PORT`. Những nhánh lỗi và phân trang dùng Playwright route override; luồng thành công gọi Prism thật. Report HTML nằm trong `playwright-report/`; trace và ảnh trong `test-results/` (đã ignore).
+E2E sử dụng Google Chrome đã cài trên máy, tự bật Prism ở cổng **4011**, Vite mock ở **5174** và Vite live ở **5175**, tách khỏi phiên phát triển 4010/5173. Các cổng thử nghiệm cần còn trống; có thể đổi bằng `WEBCHAT_E2E_API_PORT`, `WEBCHAT_E2E_WEB_PORT`, `WEBCHAT_E2E_LIVE_WEB_PORT`. Những nhánh lỗi/phân trang dùng Playwright route override. Các luồng REST thành công gọi Prism thật; dự án `live-chat-chrome` dùng WebSocket trình duyệt và harness Playwright để kiểm tra frame, push/ACK trùng và reconnect. Harness không thay thế kiểm thử tích hợp Chat Service thật. Report HTML nằm trong `playwright-report/`; trace và ảnh trong `test-results/` (đã ignore).
 
 ## Cấu trúc
 
 ```text
 src/
   auth/          # AuthProvider, lưu/khôi phục phiên và unit tests
+  chat/          # Giao thức WebSocket, demo transport, state/hook và unit tests
   lib/           # API client, kiểu dữ liệu, xử lý lỗi và unit tests
   components/    # Đăng nhập/đăng ký, khung chat, icon và thương hiệu
   App.tsx        # Chọn màn hình theo trạng thái xác thực

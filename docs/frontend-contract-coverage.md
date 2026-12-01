@@ -1,12 +1,12 @@
 # Đối chiếu frontend với hợp đồng API
 
-Phạm vi tuần 13: đăng ký, đăng nhập, xác định người dùng hiện tại, quản lý bạn bè và mở hội thoại riêng trên Prism. Khung chat hiện đọc lịch sử; phần gửi/nhận trực tiếp, mốc đọc và tóm tắt tin chưa đọc vẫn thuộc công việc tích hợp tuần 14.
+Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, chat text, mốc đọc và tóm tắt tin chưa đọc. Chế độ mock dùng REST Prism và demo gửi tin trong bộ nhớ tab; chế độ live dùng client WebSocket theo AsyncAPI. Cần kiểm thử với backend thật để xác nhận lưu trữ và trao đổi giữa hai tài khoản.
 
 Nguồn đối chiếu: [OpenAPI](../webchat/contracts/openapi.yaml), [AsyncAPI](../webchat/contracts/asyncapi.yaml), [API client](../webchat/web/src/lib/api.ts), [AuthProvider](../webchat/web/src/auth/AuthProvider.tsx) và các màn hình trong [components](../webchat/web/src/components/).
 
 ## REST công khai
 
-Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 operation công khai; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Sau phần Bạn bè, frontend có luồng sử dụng 12/23 operation công khai.
+Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 operation công khai; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Frontend có luồng sử dụng 15/23 operation công khai.
 
 | Method và đường dẫn | Operation | Frontend |
 | --- | --- | --- |
@@ -30,9 +30,9 @@ Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 opera
 | `GET /conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | Chưa có tải/phát nội dung tệp; lịch sử chỉ hiện tên attachment nếu có. |
 | `GET /conversations/{conversation_id}/messages` | `listMessages` | Đọc lịch sử, hiển thị tăng dần theo `seq`, tải tin cũ bằng `before_seq`. |
 | `GET /conversations/{conversation_id}/messages/search` | `searchMessages` | Chưa có tìm kiếm nội dung tin nhắn. Ô tìm hội thoại không gọi operation này. |
-| `GET /conversations/{conversation_id}/read-state` | `getReadState` | Chưa tích hợp mốc đọc/số tin chưa đọc. |
-| `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Chưa cập nhật `through_seq` khi đọc. |
-| `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | Chưa có tóm tắt tin chưa đọc. |
+| `GET /conversations/{conversation_id}/read-state` | `getReadState` | Mốc đọc của bản thân và số tin văn bản chưa đọc. |
+| `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Nút đánh dấu chủ động, chặn vượt phần đã tải và snapshot server; không tự đánh dấu khi mở hội thoại. |
+| `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | POST không body, hiển thị ready/empty, nguồn/phạm vi/snapshot, lỗi và thử lại; không thay đổi mốc đọc. |
 
 Client gửi `Authorization: Bearer <access_token>` cho request có xác thực. Token và thời điểm hết hạn nằm trong `sessionStorage`; hồ sơ hiện tại được lấy lại từ `/users/me`. Lỗi hiển thị theo `error.code`; phản hồi `401` của request có xác thực xóa phiên, kể cả khi body trống. Client giữ `error.related_id` cho trường hợp lời mời ngược chiều đã tồn tại.
 
@@ -69,11 +69,19 @@ Các example gốc của buổi review tuần 12, như `accepted` với request 
 
 Sau tạo/chấp nhận/hủy/xóa, server Prism vẫn trả bộ mẫu ban đầu khi tải lại. Thông báo thành công chỉ xác nhận response thao tác; cần backend thật để kiểm chứng lưu trữ, quyền tác nhân, tính duy nhất, cạnh tranh giữa thao tác và đồng bộ hai tài khoản. Việc đổi `Prefer` không phải triển khai nghiệp vụ của Prism.
 
-## Phần cần hoàn thành sau tuần 13
+## Chat và WebSocket
 
-- MVP tuần 14: kết nối WebSocket `/ws/v1/chat`, xác thực bằng frame `session.authenticate`, subscribe/unsubscribe, gửi tin và xử lý `message.ack`/`message.created`/`error`, khôi phục phần lịch sử thiếu sau reconnect. Frontend hiện chưa mở WebSocket hay gửi tin nhắn.
-- MVP tuần 14: đọc/cập nhật mốc đọc và tóm tắt tin chưa đọc qua ba operation REST tương ứng. Tóm tắt không được tự thay đổi mốc đọc.
-- Kiểm chứng backend thật: cấu hình `VITE_API_MODE=live`, `VITE_API_BASE_URL` bằng origin gateway, rồi chạy luồng hai tài khoản và kiểm tra dữ liệu sau tải lại. Đổi biến môi trường chưa phải bằng chứng tích hợp đã hoàn tất.
+Client trong [realtime.ts](../webchat/web/src/chat/realtime.ts) hỗ trợ frame xác thực, subscribe/unsubscribe, gửi text, ACK, push và error. Xác thực gửi ngay khi socket mở, không đặt token trên URL; `session.ready.user_id` phải khớp `/users/me`. Lỗi phiên hoặc hết hạn đóng kết nối và xóa phiên.
+
+Khi reconnect, client xác thực lại, subscribe, giữ các sự kiện mới trong buffer và tải phần thiếu bằng `after_seq`/`through_seq` tới snapshot `latest_seq`, có phân trang và chặn vòng lặp không tiến triển. Tin được gộp theo ID, sắp theo seq. Tin chưa được xác nhận giữ nguyên client ID và nội dung khi replay; ACK timeout/lỗi retryable cho phép gửi lại chủ động. Lỗi không cho retry chỉ hiển thị nguyên nhân. Có dọn socket, timer và request khi đăng xuất.
+
+Prism không hỗ trợ WebSocket. [mockSocket.ts](../webchat/web/src/chat/mockSocket.ts) mô phỏng các frame cho tin của chính người dùng trong bộ nhớ tab, hiển thị nhãn rõ trên màn hình. Tin mô phỏng không lưu sau tải lại, không đồng bộ hai tài khoản và không kiểm chứng quyền kết bạn. REST read-state/tóm tắt vẫn dùng Prism; bộ mẫu Long có last_read=10, latest=12, unread=1, nguồn seq11 của Lâm. Các tin gửi cục bộ không thay đổi snapshot REST cố định này.
+
+`GET read-state` dùng `longUnread`; `PUT` dùng example tương ứng mốc 10/11/12, vượt 12 trả `READ_AHEAD`. Summary dùng `longReady`, còn trạng thái rỗng và lỗi có example trong hợp đồng. Giao diện chỉ chuyển mốc đọc sau response cập nhật; xem summary không gửi PUT read-state. Khi đọc lịch sử và nhận read-state chéo thời điểm, frontend đối chiếu các tin văn bản mới để giữ đúng số unread.
+
+## Phần còn lại
+
+- Kiểm chứng backend thật: cấu hình `VITE_API_MODE=live`, `VITE_API_BASE_URL` bằng origin gateway và `VITE_WS_URL` nếu dùng origin riêng, rồi chạy luồng hai tài khoản và kiểm tra dữ liệu sau tải lại. E2E native WebSocket hiện dùng harness để kiểm tra giao thức frontend.
 - Mở rộng: nhóm và thành viên, tìm nội dung tin, upload/download/phát tệp và audio, TTS, đăng nhập Google nếu được bật. TTS chưa được triển khai; OpenAPI hiện không định nghĩa operation REST riêng cho TTS.
 
-Đọc lịch sử và phân biệt tin của bản thân mới là một phần của luồng chat. Chưa thể coi demo MVP lõi trọn vẹn là hoàn tất khi gửi/nhận, mốc đọc và tóm tắt còn thiếu.
+Các luồng frontend của MVP chat đã có; kết quả trên mock/harness chưa xác nhận dịch vụ Chat/Social thật đáp ứng đầy đủ quyền, persistence, concurrency và trao đổi giữa hai tài khoản.
