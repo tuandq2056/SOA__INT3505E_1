@@ -106,7 +106,7 @@ jobs:
         if: hashFiles('webchat/apitest/run.sh') != ''
         run: |
           chmod +x apitest/run.sh
-          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 apitest/run.sh
+          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 WEBCHAT_LIVE_WEB_URL=http://127.0.0.1:5173 apitest/run.sh
       - name: Teardown stack
         if: always()
         run: |
