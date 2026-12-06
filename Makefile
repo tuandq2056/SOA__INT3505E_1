@@ -4,13 +4,14 @@ SHELL := /bin/bash
 COMPOSE_FILE ?= webchat/docker-compose.yml
 COMPOSE_PROJECT ?= webchat
 GATEWAY_PORT ?= 8080
-VITE_PORT ?= 5173
+WEB_PORT ?= 5173
+VITE_PORT ?= 5174
 MINIO_ACCESS_KEY ?= webchat_minio
 MINIO_SECRET_KEY ?= webchat_minio_secret
 
-DC = GATEWAY_PORT=$(GATEWAY_PORT) MINIO_ACCESS_KEY=$(MINIO_ACCESS_KEY) MINIO_SECRET_KEY=$(MINIO_SECRET_KEY) docker compose -p $(COMPOSE_PROJECT) -f $(COMPOSE_FILE)
+DC = GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) MINIO_ACCESS_KEY=$(MINIO_ACCESS_KEY) MINIO_SECRET_KEY=$(MINIO_SECRET_KEY) docker compose -p $(COMPOSE_PROJECT) -f $(COMPOSE_FILE)
 
-.PHONY: help all up up-all up-db up-identity up-social up-chat up-gateway up-web \
+.PHONY: help all up up-all up-db up-identity up-social up-chat up-gateway up-web up-web-dev \
         identity social chat gateway web db \
         down clean ps logs seed test test-e2e test-ui
 
@@ -18,13 +19,14 @@ help:
 	@echo "WebChat SOA - Makefile"
 	@echo ""
 	@echo "Khoi chay tat ca / tung service:"
-	@echo "  make up-all       (hoac 'make up' / 'make up all') Khoi chay toan bo backend + gateway"
+	@echo "  make up-all       (hoac 'make up' / 'make up all') Khoi chay toan bo backend + gateway + web"
 	@echo "  make up-db        Khoi chay Postgres DBs + MinIO"
 	@echo "  make up-identity  Khoi chay Identity (+ identity-db)"
 	@echo "  make up-social    Khoi chay Social (+ social-db + identity)"
 	@echo "  make up-chat      Khoi chay Chat (+ chat-db + minio + social)"
 	@echo "  make up-gateway   Khoi chay Nginx Gateway (+ tat ca backend)"
-	@echo "  make up-web       Khoi chay Frontend Vite (live mode -> GATEWAY_PORT=$(GATEWAY_PORT))"
+	@echo "  make up-web       Khoi chay Frontend container (http://127.0.0.1:$(WEB_PORT))"
+	@echo "  make up-web-dev   Khoi chay Frontend Vite dev HMR (port $(VITE_PORT) -> GATEWAY_PORT=$(GATEWAY_PORT))"
 	@echo ""
 	@echo "Quan ly & Kiem thu:"
 	@echo "  make ps           Xem trang thai cac container"
@@ -43,6 +45,7 @@ up: up-all
 
 up-all:
 	$(DC) up -d --build --wait
+	@echo "Web UI san sang tai: http://127.0.0.1:$(WEB_PORT)"
 	@echo "Gateway san sang tai: http://127.0.0.1:$(GATEWAY_PORT)/healthz"
 
 up-db:
@@ -62,6 +65,10 @@ up-gateway:
 	@echo "Gateway san sang tai: http://127.0.0.1:$(GATEWAY_PORT)/healthz"
 
 up-web:
+	$(DC) up -d --build --wait web
+	@echo "Web UI san sang tai: http://127.0.0.1:$(WEB_PORT)"
+
+up-web-dev:
 	@if [ ! -d webchat/web/node_modules ]; then npm --prefix webchat/web ci --no-audit --no-fund; fi
 	VITE_API_BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) VITE_API_MODE=live VITE_WS_URL= \
 		npm --prefix webchat/web run dev -- --host 127.0.0.1 --port $(VITE_PORT)
