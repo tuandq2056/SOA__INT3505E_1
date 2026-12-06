@@ -144,3 +144,59 @@ async def test_client_adapter_plugs_into_identity_http_adapter(tmp_path: Path) -
                 await adapter.login("client_user", "wrong-pass")
             assert bad_login.value.status_code == 401
             assert bad_login.value.code == "INVALID_CREDENTIALS"
+
+
+async def test_postgres_refresh_token_repository_rotation_and_revocation(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.adapters.outbound.postgres_repository import PostgresRefreshTokenRepository
+
+    db_path = tmp_path / "refresh_adapter.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    hasher = Pbkdf2PasswordHasher()
+    now = datetime.now(UTC)
+
+    async with session_factory() as db:
+        users = PostgresUserRepository(db)
+        refresh_repo = PostgresRefreshTokenRepository(db)
+        user = await users.create_user("rt_adapter", hasher.hash_password("example123"))
+
+        rec1 = await refresh_repo.create_token(
+            user_id=user.id,
+            family_id="fam-1",
+            token_hash="a" * 64,
+            expires_at=now + timedelta(days=7),
+        )
+        assert (await refresh_repo.get_by_hash("a" * 64)) is not None
+
+        rec2 = await refresh_repo.rotate_token(
+            old_token_id=rec1.id,
+            user_id=user.id,
+            family_id="fam-1",
+            new_token_hash="b" * 64,
+            new_expires_at=now + timedelta(days=7),
+            now=now,
+        )
+        assert rec2 is not None
+        assert rec2.family_id == "fam-1"
+
+        # Second rotation attempt of old_token_id must return None (atomic guard)
+        second_attempt = await refresh_repo.rotate_token(
+            old_token_id=rec1.id,
+            user_id=user.id,
+            family_id="fam-1",
+            new_token_hash="c" * 64,
+            new_expires_at=now + timedelta(days=7),
+            now=now,
+        )
+        assert second_attempt is None
+
+        revoked = await refresh_repo.revoke_family("fam-1", now)
+        assert revoked == 1
+
+    await engine.dispose()
+

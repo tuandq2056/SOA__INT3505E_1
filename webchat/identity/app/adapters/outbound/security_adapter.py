@@ -3,7 +3,14 @@
 from typing import Any
 
 from app.config import Settings
-from app.domain.security import hash_password, issue_access_token, verify_jwt, verify_password
+from app.domain.security import (
+    generate_refresh_token,
+    hash_password,
+    hash_refresh_token,
+    issue_access_token,
+    verify_jwt,
+    verify_password,
+)
 
 
 class Pbkdf2PasswordHasher:
@@ -26,6 +33,10 @@ class JwtTokenAdapter:
     def token_ttl_seconds(self) -> int:
         return self._settings.token_ttl_seconds
 
+    @property
+    def refresh_token_ttl_seconds(self) -> int:
+        return self._settings.refresh_token_ttl_seconds
+
     def issue_user_token(self, user_id: str, username: str) -> str:
         return issue_access_token(
             user_id=user_id,
@@ -34,6 +45,13 @@ class JwtTokenAdapter:
             issuer=self._settings.jwt_issuer,
             ttl_seconds=self._settings.token_ttl_seconds,
         )
+
+    def generate_refresh_token(self) -> str:
+        return generate_refresh_token()
+
+    def hash_refresh_token(self, raw_token: str) -> str:
+        pepper = self._settings.refresh_token_pepper or self._settings.jwt_secret
+        return hash_refresh_token(raw_token, pepper)
 
     def verify_user_token(self, token: str) -> dict[str, Any]:
         return verify_jwt(

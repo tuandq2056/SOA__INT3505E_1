@@ -4,19 +4,30 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.outbound.postgres_repository import PostgresUserRepository
+from app.adapters.outbound.postgres_repository import (
+    PostgresRefreshTokenRepository,
+    PostgresUserRepository,
+)
 from app.adapters.outbound.security_adapter import JwtTokenAdapter, Pbkdf2PasswordHasher
 from app.application.use_cases import (
     GetCurrentUserUseCase,
     GoogleOAuthUseCase,
     InternalGetUserUseCase,
     LoginUserUseCase,
+    LogoutUseCase,
     LookupUserByUsernameUseCase,
+    RefreshSessionUseCase,
     RegisterUserUseCase,
+    RevokeTokensUseCase,
 )
 from app.config import Settings
 from app.domain.models import DomainError, UserRecord
-from app.domain.ports import PasswordHasherPort, TokenProviderPort, UserRepositoryPort
+from app.domain.ports import (
+    PasswordHasherPort,
+    RefreshTokenRepositoryPort,
+    TokenProviderPort,
+    UserRepositoryPort,
+)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -33,6 +44,12 @@ def get_user_repository(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> UserRepositoryPort:
     return PostgresUserRepository(session)
+
+
+def get_refresh_token_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> RefreshTokenRepositoryPort:
+    return PostgresRefreshTokenRepository(session)
 
 
 def get_password_hasher() -> PasswordHasherPort:
@@ -56,8 +73,31 @@ def get_login_use_case(
     repo: Annotated[UserRepositoryPort, Depends(get_user_repository)],
     hasher: Annotated[PasswordHasherPort, Depends(get_password_hasher)],
     tokens: Annotated[TokenProviderPort, Depends(get_token_provider)],
+    refresh_repo: Annotated[RefreshTokenRepositoryPort, Depends(get_refresh_token_repository)],
 ) -> LoginUserUseCase:
-    return LoginUserUseCase(repo=repo, hasher=hasher, tokens=tokens)
+    return LoginUserUseCase(repo=repo, hasher=hasher, tokens=tokens, refresh_repo=refresh_repo)
+
+
+def get_refresh_use_case(
+    repo: Annotated[UserRepositoryPort, Depends(get_user_repository)],
+    tokens: Annotated[TokenProviderPort, Depends(get_token_provider)],
+    refresh_repo: Annotated[RefreshTokenRepositoryPort, Depends(get_refresh_token_repository)],
+) -> RefreshSessionUseCase:
+    return RefreshSessionUseCase(repo=repo, tokens=tokens, refresh_repo=refresh_repo)
+
+
+def get_logout_use_case(
+    tokens: Annotated[TokenProviderPort, Depends(get_token_provider)],
+    refresh_repo: Annotated[RefreshTokenRepositoryPort, Depends(get_refresh_token_repository)],
+) -> LogoutUseCase:
+    return LogoutUseCase(tokens=tokens, refresh_repo=refresh_repo)
+
+
+def get_revoke_use_case(
+    tokens: Annotated[TokenProviderPort, Depends(get_token_provider)],
+    refresh_repo: Annotated[RefreshTokenRepositoryPort, Depends(get_refresh_token_repository)],
+) -> RevokeTokensUseCase:
+    return RevokeTokensUseCase(tokens=tokens, refresh_repo=refresh_repo)
 
 
 def get_google_oauth_use_case(

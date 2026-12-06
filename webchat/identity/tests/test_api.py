@@ -217,3 +217,86 @@ async def test_request_id_propagation_normalization_and_logging(client, caplog):
     generated = res_invalid.headers["X-Request-ID"]
     assert uuid.UUID(generated).version == 4
     assert res_invalid.json()["request_id"] == generated
+
+
+async def test_refresh_token_rotation_reuse_detection_and_logout_revoke(client, tmp_path: Path):
+    from sqlalchemy import select
+
+    from app.models import RefreshTokenModel
+
+    await client.post(
+        "/api/v1/auth/register",
+        json={"username": "refresh_user", "password": "password123"},
+    )
+
+    login1 = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "refresh_user", "password": "password123"},
+    )
+    assert login1.status_code == 200
+    body1 = login1.json()
+    rt1 = body1["refresh_token"]
+    assert isinstance(rt1, str) and len(rt1) >= 32
+    assert body1["refresh_expires_in"] == 604800
+
+    # Verify DB stores SHA-256/HMAC hash rather than plaintext refresh token
+    db_file = tmp_path / "test_identity.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}", future=True)
+    async with engine.connect() as conn:
+        rows = (await conn.execute(select(RefreshTokenModel))).all()
+    await engine.dispose()
+    assert len(rows) == 1
+    assert rows[0].token_hash != rt1
+    assert len(rows[0].token_hash) == 64
+
+    # Rotate rt1 -> rt2
+    ref1 = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt1})
+    assert ref1.status_code == 200
+    rt2 = ref1.json()["refresh_token"]
+    assert rt2 != rt1
+
+    # Reusing already rotated rt1 triggers family revocation -> both rt1 and rt2 fail
+    reuse = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt1})
+    assert reuse.status_code == 401
+    assert reuse.json()["error"]["code"] == "UNAUTHENTICATED"
+
+    rt2_after_reuse = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt2})
+    assert rt2_after_reuse.status_code == 401
+
+    # Two concurrent sessions: logout revokes one family, revoke_all revokes remaining sessions
+    creds = {"username": "refresh_user", "password": "password123"}
+    s_a = (await client.post("/api/v1/auth/login", json=creds)).json()
+    s_b = (await client.post("/api/v1/auth/login", json=creds)).json()
+
+    logout_res = await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": s_a["refresh_token"]},
+    )
+    assert logout_res.status_code == 204
+    # Idempotent logout
+    logout_again = await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": s_a["refresh_token"]},
+    )
+    assert logout_again.status_code == 204
+    ref_after_logout = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": s_a["refresh_token"]},
+    )
+    assert ref_after_logout.status_code == 401
+
+    # Session B is still valid until revoke_all is called
+    revoke_res = await client.post(
+        "/api/v1/auth/revoke",
+        headers={"Authorization": f"Bearer {s_b['access_token']}"},
+        json={"revoke_all": True},
+    )
+    assert revoke_res.status_code == 200
+    assert revoke_res.json()["revoked"] >= 1
+    ref_after_revoke = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": s_b["refresh_token"]},
+    )
+    assert ref_after_revoke.status_code == 401
+
+

@@ -274,6 +274,78 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/auth/refresh:
+    post:
+      tags: [Identity]
+      operationId: refreshToken
+      security: []
+      summary: Rotate refresh token and issue a new access token
+      description: |
+        Exchanges a valid opaque refresh token for a new access token and a rotated refresh token
+        within the same token family. Refresh tokens are stored only as HMAC-SHA256 hashes.
+        Reusing an already rotated or revoked refresh token revokes the entire token family.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Identity]
+      operationId: logout
+      security: []
+      summary: Revoke the current refresh token family
+      description: |
+        Revokes the given refresh token and its rotation family. Idempotent: already-revoked
+        or unknown tokens also succeed with 204.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204':
+          description: Logged out
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/auth/revoke:
+    post:
+      tags: [Identity]
+      operationId: revokeTokens
+      summary: Revoke a single session or all active refresh tokens for the caller
+      description: |
+        Requires a valid Bearer access token. Revokes either the specified refresh token's family
+        (if owned by the caller) or all active refresh tokens of the caller when `revoke_all` is
+        true or `refresh_token` is omitted.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevokeRequest' }
+      responses:
+        '200':
+          description: Revoked count
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevokeResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
   /api/v1/friend-requests:
     post:
       tags: [Social]
@@ -1411,7 +1483,30 @@ components:
         access_token: { type: string }
         token_type: { type: string, enum: [Bearer] }
         expires_in: { type: integer, minimum: 1 }
+        refresh_token: { type: string }
+        refresh_expires_in: { type: integer, minimum: 1 }
         user: { $ref: '#/components/schemas/PublicUser' }
+
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string, minLength: 16, maxLength: 512 }
+
+    RevokeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refresh_token: { type: string, minLength: 16, maxLength: 512 }
+        revoke_all: { type: boolean, default: false }
+
+    RevokeResponse:
+      type: object
+      additionalProperties: false
+      required: [revoked]
+      properties:
+        revoked: { type: integer, minimum: 0 }
 
     ErrorField:
       type: object
