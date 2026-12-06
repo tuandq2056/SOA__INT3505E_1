@@ -105,5 +105,12 @@ test:
 test-ui:
 	WEBCHAT_LIVE_GATEWAY_URL=http://127.0.0.1:$(GATEWAY_PORT) npm --prefix webchat/web run test:e2e:live
 
+test-schema:
+	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) python3 webchat/apitest/schema_check.py
+
+test-load:
+	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) WEB_URL=http://127.0.0.1:$(WEB_PORT) node webchat/apitest/load_smoke.mjs
+
 test-e2e:
 	cd webchat && RUN_FULL_E2E=1 RUN_UI_E2E=1 START_COMPOSE=0 BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) ./apitest/run.sh
+
