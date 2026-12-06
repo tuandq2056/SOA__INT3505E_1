@@ -1,3 +1,5 @@
+import logging
+import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -43,8 +45,17 @@ def _error_response(
     )
 
 
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s [identity] %(name)s %(message)s",
+    )
+
+_http_logger = logging.getLogger("identity.http")
+
+
 class RequestIdMiddleware(BaseHTTPMiddleware):
-    """Attach a request_id to every request; echo it in the response header."""
+    """Attach a request_id to every request, log it, and echo X-Request-ID."""
 
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
@@ -52,8 +63,27 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request_id = _resolve_request_id(request.headers.get("X-Request-ID"))
         request.state.request_id = request_id
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            _http_logger.exception(
+                "Unhandled request error (request_id=%s method=%s path=%s)",
+                request_id,
+                request.method,
+                request.url.path,
+            )
+            raise
         response.headers["X-Request-ID"] = request_id
+        log_fn = _http_logger.debug if request.url.path == "/healthz" else (
+            _http_logger.warning if response.status_code >= 400 else _http_logger.info
+        )
+        log_fn(
+            "request_id=%s method=%s path=%s status=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+        )
         return response
 
 

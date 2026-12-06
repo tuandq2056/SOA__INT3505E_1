@@ -184,3 +184,36 @@ async def test_internal_get_user_enforces_service_token_audience(client) -> None
     )
     assert res_ok.status_code == 200
     assert res_ok.json() == {"id": user_id, "username": "lam"}
+
+
+async def test_request_id_propagation_normalization_and_logging(client, caplog):
+    caplog.set_level("INFO", logger="identity.http")
+
+    custom_rid = "55000000-0000-4000-8000-000000000099"
+    res_err = await client.get(
+        "/api/v1/users/me",
+        headers={"X-Request-ID": custom_rid},
+    )
+    assert res_err.status_code == 401
+    assert res_err.headers["X-Request-ID"] == custom_rid
+    assert res_err.json()["request_id"] == custom_rid
+    assert custom_rid in caplog.text
+
+    # 32-hex Nginx $request_id should normalize cleanly to canonical hyphenated UUID
+    hex32 = "550000000000400080000000000000aa"
+    expected_uuid = str(uuid.UUID(hex32))
+    res_hex = await client.get(
+        "/api/v1/users/me",
+        headers={"X-Request-ID": hex32},
+    )
+    assert res_hex.headers["X-Request-ID"] == expected_uuid
+    assert res_hex.json()["request_id"] == expected_uuid
+
+    # Invalid X-Request-ID falls back to generated valid UUIDv4
+    res_invalid = await client.get(
+        "/api/v1/users/me",
+        headers={"X-Request-ID": "not-a-uuid"},
+    )
+    generated = res_invalid.headers["X-Request-ID"]
+    assert uuid.UUID(generated).version == 4
+    assert res_invalid.json()["request_id"] == generated
