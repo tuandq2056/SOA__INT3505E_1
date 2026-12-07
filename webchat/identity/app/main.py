@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, validate_production_secrets
 from app.db import Base, create_engine_and_sessionmaker
 from app.domain.models import DomainError
 from app.models import UserModel  # noqa: F401
@@ -77,6 +77,10 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
             )
             raise
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if request.url.path.startswith("/api/v1/auth/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Pragma", "no-cache")
         log_fn = _http_logger.debug if request.url.path == "/healthz" else (
             _http_logger.warning if response.status_code >= 400 else _http_logger.info
         )
@@ -92,6 +96,7 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    validate_production_secrets(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -109,14 +114,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
 
+        from app.adapters.outbound.redis_adapter import (
+            InMemoryLoginRateLimiter,
+            InMemorySessionRevocationStore,
+        )
+
         relay_task: asyncio.Task[None] | None = None
         broker = None
+        revocation_store = None
+        rate_limiter = None
         if resolved_settings.redis_url:
             from app.adapters.outbound.postgres_repository import PostgresOutboxRepository
-            from app.adapters.outbound.redis_adapter import RedisEventBroker
+            from app.adapters.outbound.redis_adapter import (
+                RedisEventBroker,
+                RedisLoginRateLimiter,
+                RedisSessionRevocationStore,
+            )
             from app.application.use_cases import DispatchOutboxUseCase
 
             broker = RedisEventBroker(resolved_settings.redis_url)
+            revocation_store = RedisSessionRevocationStore(resolved_settings.redis_url)
+            rate_limiter = RedisLoginRateLimiter(resolved_settings.redis_url)
+            app.state.session_revocation = revocation_store
+            app.state.login_rate_limiter = rate_limiter
             relay_logger = logging.getLogger("identity.outbox")
 
             async def _relay_loop() -> None:
@@ -136,6 +156,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await asyncio.sleep(interval)
 
             relay_task = asyncio.create_task(_relay_loop())
+        else:
+            app.state.session_revocation = InMemorySessionRevocationStore()
+            app.state.login_rate_limiter = InMemoryLoginRateLimiter()
 
         try:
             yield
@@ -146,6 +169,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await relay_task
             if broker is not None:
                 await broker.close()
+            if revocation_store is not None:
+                await revocation_store.close()
+            if rate_limiter is not None:
+                await rate_limiter.close()
             await engine.dispose()
 
     app = FastAPI(title="WebChat Identity Service", version="0.1.0", lifespan=lifespan)
@@ -168,6 +195,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 secure=resolved_settings.google_cookie_secure,
                 samesite="lax",
             )
+        elif exc.code == "RATE_LIMITED":
+            response.headers["Retry-After"] = str(max(1, resolved_settings.login_window_seconds))
         return response
 
     @app.exception_handler(RequestValidationError)
@@ -196,13 +225,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(StarletteHTTPException)
     async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-        code = "NOT_FOUND" if exc.status_code == 404 else "VALIDATION_ERROR"
-        message = (
-            "Không tìm thấy đường dẫn."
-            if exc.status_code == 404
-            else str(exc.detail or "Yêu cầu không hợp lệ.")
-        )
-        return _error_response(request_id, exc.status_code, code, message)
+        status_code = 422 if exc.status_code == 400 else exc.status_code
+        code = "NOT_FOUND" if status_code == 404 else "VALIDATION_ERROR"
+        if status_code == 404:
+            message = "Không tìm thấy đường dẫn."
+        elif exc.status_code == 400:
+            message = "Dữ liệu không hợp lệ."
+        else:
+            message = str(exc.detail or "Yêu cầu không hợp lệ.")
+        response = _error_response(request_id, status_code, code, message)
+        if exc.headers:
+            for key, value in exc.headers.items():
+                response.headers.setdefault(key, value)
+        return response
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:

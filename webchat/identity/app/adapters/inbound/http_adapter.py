@@ -25,8 +25,10 @@ from app.application.use_cases import (
 )
 from app.config import Settings
 from app.deps import (
+    extract_optional_bearer_token,
     get_app_settings,
     get_current_user,
+    get_current_user_token_claims,
     get_google_oauth_use_case,
     get_internal_user_use_case,
     get_login_use_case,
@@ -95,10 +97,16 @@ async def register(
     tags=["Identity"],
 )
 async def login(
+    request: Request,
     body: LoginRequestSchema,
     use_case: Annotated[LoginUserUseCase, Depends(get_login_use_case)],
 ) -> TokenResponseSchema:
-    session = await use_case.execute(username=body.username, password=body.password)
+    client_ip = request.client.host if request.client else "unknown"
+    session = await use_case.execute(
+        username=body.username,
+        password=body.password,
+        client_ip=client_ip,
+    )
     return _session_to_response(session)
 
 
@@ -125,8 +133,9 @@ async def refresh_token(
 async def logout(
     body: RefreshRequestSchema,
     use_case: Annotated[LogoutUseCase, Depends(get_logout_use_case)],
+    access_token: Annotated[str | None, Depends(extract_optional_bearer_token)] = None,
 ) -> None:
-    await use_case.execute(body.refresh_token)
+    await use_case.execute(body.refresh_token, access_token=access_token)
 
 
 @router.post(
@@ -138,12 +147,15 @@ async def logout(
 async def revoke_tokens(
     body: RevokeRequestSchema,
     current_user: Annotated[UserRecord, Depends(get_current_user)],
+    token_claims: Annotated[dict, Depends(get_current_user_token_claims)],
     use_case: Annotated[RevokeTokensUseCase, Depends(get_revoke_use_case)],
 ) -> RevokeResponseSchema:
     revoked = await use_case.execute(
         user_id=current_user.id,
         refresh_token=body.refresh_token,
         revoke_all=body.revoke_all,
+        access_jti=token_claims.get("jti") if isinstance(token_claims.get("jti"), str) else None,
+        access_exp=token_claims.get("exp") if isinstance(token_claims.get("exp"), int) else None,
     )
     return RevokeResponseSchema(revoked=revoked)
 

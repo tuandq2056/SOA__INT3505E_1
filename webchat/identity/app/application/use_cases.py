@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,11 +14,13 @@ from app.domain.models import DomainError, UserRecord
 from app.domain.ports import (
     EventBrokerPort,
     GoogleOAuthClientPort,
+    LoginRateLimiterPort,
     OAuthFlowRepositoryPort,
     OAuthIdentityRepositoryPort,
     OutboxRepositoryPort,
     PasswordHasherPort,
     RefreshTokenRepositoryPort,
+    SessionRevocationPort,
     TokenProviderPort,
     UserRepositoryPort,
 )
@@ -64,20 +67,50 @@ class LoginUserUseCase:
         hasher: PasswordHasherPort,
         tokens: TokenProviderPort,
         refresh_repo: RefreshTokenRepositoryPort | None = None,
+        rate_limiter: LoginRateLimiterPort | None = None,
+        max_attempts: int = 8,
+        window_seconds: int = 60,
     ) -> None:
         self._repo = repo
         self._hasher = hasher
         self._tokens = tokens
         self._refresh_repo = refresh_repo
+        self._rate_limiter = rate_limiter
+        self._max_attempts = max_attempts
+        self._window_seconds = window_seconds
 
-    async def execute(self, username: str, password: str) -> AuthSession:
+    async def execute(
+        self,
+        username: str,
+        password: str,
+        client_ip: str = "unknown",
+    ) -> AuthSession:
+        rate_key = f"{client_ip}:{username.strip().lower()}"
+        if self._rate_limiter is not None:
+            retry_after = await self._rate_limiter.check_allowed(rate_key)
+            if retry_after is not None:
+                raise DomainError(
+                    code="RATE_LIMITED",
+                    message="Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau.",
+                    status_code=429,
+                )
+
         user = await self._repo.get_by_username(username)
         if user is None or not self._hasher.verify_password(password, user.password_hash):
+            if self._rate_limiter is not None:
+                await self._rate_limiter.record_failure(
+                    rate_key,
+                    self._max_attempts,
+                    self._window_seconds,
+                )
             raise DomainError(
                 code="INVALID_CREDENTIALS",
                 message="Sai tên đăng nhập hoặc mật khẩu.",
                 status_code=401,
             )
+
+        if self._rate_limiter is not None:
+            await self._rate_limiter.reset(rate_key)
 
         access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
         refresh_token: str | None = None
@@ -175,43 +208,73 @@ class RefreshSessionUseCase:
 
 
 class LogoutUseCase:
-    """IDN1: Idempotently revoke the refresh token family on logout."""
+    """IDN1: Idempotently revoke the refresh token family and optional caller JWT on logout."""
 
     def __init__(
         self,
         tokens: TokenProviderPort,
         refresh_repo: RefreshTokenRepositoryPort,
+        revocation_store: SessionRevocationPort | None = None,
     ) -> None:
         self._tokens = tokens
         self._refresh_repo = refresh_repo
+        self._revocation_store = revocation_store
 
-    async def execute(self, raw_refresh_token: str) -> None:
+    async def execute(self, raw_refresh_token: str, access_token: str | None = None) -> None:
         token_hash = self._tokens.hash_refresh_token(raw_refresh_token)
         record = await self._refresh_repo.get_by_hash(token_hash)
         if record is not None:
             await self._refresh_repo.revoke_family(record.family_id, datetime.now(UTC))
 
+        if access_token and self._revocation_store is not None:
+            try:
+                claims = self._tokens.verify_user_token(access_token)
+            except DomainError:
+                return
+            jti = claims.get("jti")
+            exp = claims.get("exp")
+            if isinstance(jti, str) and jti and isinstance(exp, int):
+                remaining = max(1, exp - int(time.time()))
+                await self._revocation_store.revoke_jti(jti, remaining)
+
 
 class RevokeTokensUseCase:
-    """IDN1: Revoke a caller's specific refresh family or all active refresh tokens."""
+    """IDN1: Revoke a caller's specific refresh family or all active sessions."""
 
     def __init__(
         self,
         tokens: TokenProviderPort,
         refresh_repo: RefreshTokenRepositoryPort,
+        revocation_store: SessionRevocationPort | None = None,
     ) -> None:
         self._tokens = tokens
         self._refresh_repo = refresh_repo
+        self._revocation_store = revocation_store
 
     async def execute(
         self,
         user_id: str,
         refresh_token: str | None = None,
         revoke_all: bool = False,
+        access_jti: str | None = None,
+        access_exp: int | None = None,
     ) -> int:
         now = datetime.now(UTC)
         if revoke_all or not refresh_token:
-            return await self._refresh_repo.revoke_all_for_user(user_id, now)
+            revoked = await self._refresh_repo.revoke_all_for_user(user_id, now)
+            if self._revocation_store is not None:
+                cutoff_ms = time.time_ns() // 1_000_000
+                await self._revocation_store.revoke_user_before(
+                    user_id, cutoff_ms, self._tokens.token_ttl_seconds
+                )
+                if access_jti:
+                    remaining = (
+                        max(1, access_exp - int(time.time()))
+                        if isinstance(access_exp, int)
+                        else self._tokens.token_ttl_seconds
+                    )
+                    await self._revocation_store.revoke_jti(access_jti, remaining)
+            return revoked
 
         token_hash = self._tokens.hash_refresh_token(refresh_token)
         record = await self._refresh_repo.get_by_hash(token_hash)
@@ -362,6 +425,7 @@ class GoogleOAuthUseCase:
         google_user = await self._google_client.exchange_code(
             code=code,
             code_verifier=flow.code_verifier,
+            expected_nonce=flow.nonce,
         )
 
         user = await self._oauth_identity_repo.get_user_by_provider("google", google_user.sub)
@@ -397,13 +461,28 @@ class GoogleOAuthUseCase:
 class GetCurrentUserUseCase:
     """IDN2: Authenticate bearer token and load current user profile."""
 
-    def __init__(self, repo: UserRepositoryPort, tokens: TokenProviderPort) -> None:
+    def __init__(
+        self,
+        repo: UserRepositoryPort,
+        tokens: TokenProviderPort,
+        revocation_store: SessionRevocationPort | None = None,
+    ) -> None:
         self._repo = repo
         self._tokens = tokens
+        self._revocation_store = revocation_store
 
     async def execute(self, bearer_token: str) -> UserRecord:
         payload = self._tokens.verify_user_token(bearer_token)
         user_id = str(payload["sub"])
+        if self._revocation_store is not None:
+            raw_jti = payload.get("jti")
+            raw_iat_ms = payload.get("iat_ms")
+            jti = raw_jti if isinstance(raw_jti, str) else None
+            iat_ms = raw_iat_ms if isinstance(raw_iat_ms, int) else None
+            if await self._revocation_store.is_revoked(
+                user_id=user_id, jti=jti, iat_ms=iat_ms
+            ):
+                raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
         user = await self._repo.get_by_id(user_id)
         if user is None:
             raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
