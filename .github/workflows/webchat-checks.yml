@@ -169,6 +169,11 @@ jobs:
           npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
             -e apitest/environments/webchat.local.postman_environment.json \
             --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
+      - name: Run Portman Contract Variation Tests (38 cases across Identity, Social & Chat)
+        run: |
+          npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
+            -e apitest/environments/webchat.local.postman_environment.json \
+            --folder "Variation Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
       - name: Teardown stack
         if: always()
         run: |
