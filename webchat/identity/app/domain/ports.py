@@ -47,7 +47,13 @@ class GoogleOAuthClientPort(Protocol):
 
     def build_authorize_url(self, *, state: str, nonce: str, code_challenge: str) -> str: ...
 
-    async def exchange_code(self, *, code: str, code_verifier: str) -> GoogleUserInfo: ...
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+        expected_nonce: str | None = None,
+    ) -> GoogleUserInfo: ...
 
 
 class OutboxRepositoryPort(Protocol):
@@ -130,3 +136,27 @@ class TokenProviderPort(Protocol):
     def verify_user_token(self, token: str) -> dict[str, Any]: ...
 
     def verify_service_token(self, token: str) -> dict[str, Any]: ...
+
+
+class SessionRevocationPort(Protocol):
+    """Outbound port for immediate JWT revocation tracking across logout/revoke_all."""
+
+    async def revoke_jti(self, jti: str, ttl_seconds: int) -> None: ...
+
+    async def revoke_user_before(
+        self, user_id: str, cutoff_ms: int, ttl_seconds: int
+    ) -> None: ...
+
+    async def is_revoked(
+        self, *, user_id: str, jti: str | None, iat_ms: int | None
+    ) -> bool: ...
+
+
+class LoginRateLimiterPort(Protocol):
+    """Outbound port for per-account failed login throttling."""
+
+    async def check_allowed(self, key: str) -> int | None: ...
+
+    async def record_failure(self, key: str, max_attempts: int, window_seconds: int) -> None: ...
+
+    async def reset(self, key: str) -> None: ...

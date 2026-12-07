@@ -23,6 +23,27 @@ class Settings:
     db_command_timeout: int = 10
     redis_url: str = ""
     outbox_poll_interval_seconds: float = 0.5
+    environment: str = "development"
+    login_max_attempts: int = 8
+    login_window_seconds: int = 60
+
+
+_WEAK_SECRET_MARKERS = ("dev-webchat", "change-me", "secret")
+
+
+def validate_production_secrets(settings: Settings) -> None:
+    """Fail fast on startup if production is configured with weak or dev JWT secrets."""
+    if settings.environment.lower() != "production":
+        return
+    for name, value in (
+        ("JWT_SECRET", settings.jwt_secret),
+        ("SERVICE_JWT_SECRET", settings.service_jwt_secret),
+    ):
+        lowered = value.lower()
+        if len(value) < 32 or any(marker in lowered for marker in _WEAK_SECRET_MARKERS):
+            raise ValueError(f"{name} must be a strong >=32-char secret in production")
+    if settings.jwt_secret == settings.service_jwt_secret:
+        raise ValueError("JWT_SECRET and SERVICE_JWT_SECRET must be distinct in production")
 
 
 def get_settings() -> Settings:
@@ -56,4 +77,7 @@ def get_settings() -> Settings:
         db_command_timeout=int(os.getenv("DB_COMMAND_TIMEOUT", "10")),
         redis_url=os.getenv("REDIS_URL", "").strip(),
         outbox_poll_interval_seconds=float(os.getenv("OUTBOX_POLL_INTERVAL_SECONDS", "0.5")),
+        environment=os.getenv("IDENTITY_ENV", os.getenv("ENV", "development")).strip(),
+        login_max_attempts=int(os.getenv("LOGIN_RATE_LIMIT_MAX", "8")),
+        login_window_seconds=int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "60")),
     )

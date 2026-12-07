@@ -95,12 +95,14 @@ def issue_access_token(
 ) -> str:
     """Issue a signed HS256 JWT access token."""
     issued_at = int(time.time()) if now is None else now
+    issued_at_ms = time.time_ns() // 1_000_000 if now is None else now * 1000
     payload: dict[str, Any] = {
         "sub": user_id,
         "username": username,
         "aud": audience,
         "iss": issuer,
         "iat": issued_at,
+        "iat_ms": issued_at_ms,
         "exp": issued_at + ttl_seconds,
         "jti": str(uuid.uuid4()),
     }

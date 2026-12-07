@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hmac
+import json
 from urllib.parse import urlencode
 
 import httpx
@@ -11,6 +14,19 @@ from app.domain.models import DomainError, GoogleUserInfo
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+
+def _extract_unverified_id_token_claims(id_token: str) -> dict | None:
+    parts = id_token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        padded = parts[1] + ("=" * (-len(parts[1]) % 4))
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        claims = json.loads(decoded.decode("utf-8"))
+        return claims if isinstance(claims, dict) else None
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
 
 
 class HttpGoogleOAuthClient:
@@ -48,7 +64,13 @@ class HttpGoogleOAuthClient:
         )
         return f"{GOOGLE_AUTHORIZE_URL}?{params}"
 
-    async def exchange_code(self, *, code: str, code_verifier: str) -> GoogleUserInfo:
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+        expected_nonce: str | None = None,
+    ) -> GoogleUserInfo:
         async with httpx.AsyncClient(
             timeout=self._timeout,
             transport=self._transport,
@@ -95,6 +117,19 @@ class HttpGoogleOAuthClient:
                     status_code=401,
                 )
 
+            raw_id_token = token_data.get("id_token")
+            if expected_nonce is not None and isinstance(raw_id_token, str) and raw_id_token:
+                id_claims = _extract_unverified_id_token_claims(raw_id_token)
+                token_nonce = id_claims.get("nonce") if id_claims else None
+                if not isinstance(token_nonce, str) or not hmac.compare_digest(
+                    token_nonce, expected_nonce
+                ):
+                    raise DomainError(
+                        code="GOOGLE_CODE_INVALID",
+                        message="Nonce xác thực Google không hợp lệ.",
+                        status_code=401,
+                    )
+
             try:
                 info_res = await client.get(
                     GOOGLE_USERINFO_URL,
@@ -123,7 +158,7 @@ class HttpGoogleOAuthClient:
             info = info_res.json()
             sub = info.get("sub")
             email = info.get("email")
-            email_verified = bool(info.get("email_verified", False))
+            email_verified = info.get("email_verified") is True
             if (
                 not isinstance(sub, str)
                 or not sub
