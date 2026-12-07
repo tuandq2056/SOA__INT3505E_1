@@ -1,0 +1,940 @@
+{
+  "version": 1.0,
+  "$schema": "https://raw.githubusercontent.com/apideck-libraries/portman/main/src/utils/portman-config-schema.json",
+  "globals": {
+    "collectionVariables": {
+      "e2e_user_a_username": "",
+      "e2e_user_b_username": "",
+      "e2e_user_a_id": "",
+      "e2e_user_b_id": "",
+      "e2e_user_a_token": "",
+      "e2e_user_a_refresh": "",
+      "e2e_user_a_refresh_v2": "",
+      "e2e_user_b_token": "",
+      "e2e_user_b_refresh": "",
+      "e2e_friend_req_id": "",
+      "e2e_room_id": ""
+    },
+    "collectionPreRequestScripts": [
+      "if (!pm.collectionVariables.get('e2e_run_tag')) { pm.collectionVariables.set('e2e_run_tag', Date.now().toString(36).slice(-5) + Math.floor(Math.random()*900+100)); }"
+    ],
+    "orderOfFolders": [
+      "Integration Tests",
+      "Identity",
+      "Social",
+      "Chat",
+      "Internal"
+    ],
+    "rawReplacements": [
+      {
+        "searchFor": "{{baseUrl}}",
+        "replaceWith": "{{base_url}}"
+      }
+    ]
+  },
+  "tests": {
+    "contractTests": [
+      {
+        "openApiOperation": "*::/*",
+        "excludeForOperations": [
+          "googleStart",
+          "googleExchange",
+          "internalGetUser",
+          "internalGetPermissions",
+          "uploadAttachment",
+          "downloadAttachment",
+          "searchMessages",
+          "createUnreadSummary"
+        ],
+        "statusSuccess": {
+          "enabled": true
+        },
+        "responseTime": {
+          "enabled": true,
+          "maxMs": 2000
+        }
+      },
+      {
+        "openApiOperation": "*::/*",
+        "excludeForOperations": [
+          "logout",
+          "deleteFriend",
+          "googleStart",
+          "internalGetUser",
+          "internalGetPermissions",
+          "downloadAttachment",
+          "uploadAttachment",
+          "searchMessages",
+          "createUnreadSummary"
+        ],
+        "contentType": {
+          "enabled": true
+        },
+        "jsonBody": {
+          "enabled": true
+        },
+        "schemaValidation": {
+          "enabled": true
+        }
+      }
+    ],
+    "extendTests": [
+      {
+        "openApiOperation": "*::/*",
+        "excludeForOperations": [
+          "googleStart",
+          "logout",
+          "deleteFriend",
+          "downloadAttachment"
+        ],
+        "tests": [
+          "pm.test('X-Request-ID header is valid UUIDv4', function () {",
+          "  const rid = pm.response.headers.get('X-Request-ID');",
+          "  pm.expect(rid).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);",
+          "});"
+        ],
+        "append": true
+      },
+      {
+        "openApiOperationIds": [
+          "internalGetUser",
+          "internalGetPermissions"
+        ],
+        "tests": [
+          "pm.test('Gateway blocks /internal/* from external callers with 404', function () {",
+          "  pm.expect(pm.response.code).to.eql(404);",
+          "});"
+        ],
+        "append": false
+      },
+      {
+        "openApiOperationIds": [
+          "googleStart",
+          "googleExchange"
+        ],
+        "tests": [
+          "pm.test('Google OAuth returns documented 302/200 or 501 when disabled', function () {",
+          "  pm.expect([200, 302, 400, 401, 422, 501]).to.include(pm.response.code);",
+          "});"
+        ],
+        "append": false
+      }
+    ],
+    "variationTests": [
+      {
+        "openApiOperationIds": [
+          "getMe",
+          "getMeV2",
+          "getUserByUsername",
+          "revokeTokens",
+          "createFriendRequest",
+          "listFriendRequests",
+          "listFriends",
+          "putDirectConversation",
+          "createGroupConversation",
+          "listConversations",
+          "listMessages",
+          "getReadState",
+          "putReadState"
+        ],
+        "variations": [
+          {
+            "name": "Unauthorized without Bearer token (401)",
+            "overwrites": [
+              {
+                "overwriteRequestSecurity": {
+                  "remove": true
+                }
+              }
+            ],
+            "tests": {
+              "contractTests": [
+                {
+                  "statusCode": {
+                    "enabled": true,
+                    "code": 401
+                  },
+                  "contentType": {
+                    "enabled": true
+                  },
+                  "jsonBody": {
+                    "enabled": true
+                  }
+                }
+              ],
+              "extendTests": [
+                {
+                  "tests": [
+                    "pm.test('Error code is UNAUTHENTICATED', function () {",
+                    "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED');",
+                    "});"
+                  ],
+                  "append": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "openApiOperationIds": [
+          "register",
+          "login",
+          "refreshToken",
+          "revokeTokens",
+          "createFriendRequest",
+          "createGroupConversation",
+          "putReadState"
+        ],
+        "variations": [
+          {
+            "name": "Schema Boundary Fuzzing (Portman Fuzz)",
+            "fuzzing": [
+              {
+                "requestBody": [
+                  {
+                    "requiredFields": {
+                      "enabled": true
+                    },
+                    "minLengthFields": {
+                      "enabled": true
+                    },
+                    "maxLengthFields": {
+                      "enabled": true
+                    }
+                  }
+                ]
+              }
+            ],
+            "tests": {
+              "extendTests": [
+                {
+                  "tests": [
+                    "pm.test('Fuzzing must not trigger 5xx server error', function () {",
+                    "  pm.expect(pm.response.code).to.be.below(500);",
+                    "  pm.expect([400, 401, 403, 404, 409, 422]).to.include(pm.response.code);",
+                    "});"
+                  ],
+                  "append": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "integrationTests": [
+      {
+        "name": "WebChat Full Chained E2E (Identity -> Social -> Chat)",
+        "operations": [
+          {
+            "openApiOperationId": "register",
+            "variations": [
+              {
+                "name": "01 Register User A",
+                "operationPreRequestScripts": [
+                  {
+                    "scripts": [
+                      "const tag = pm.collectionVariables.get('e2e_run_tag');",
+                      "pm.collectionVariables.set('e2e_user_a_username', 'pm_a_' + tag);"
+                    ]
+                  }
+                ],
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_a_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_a_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "02 Register User B",
+                "operationPreRequestScripts": [
+                  {
+                    "scripts": [
+                      "const tag = pm.collectionVariables.get('e2e_run_tag');",
+                      "pm.collectionVariables.set('e2e_user_b_username', 'pm_b_' + tag);"
+                    ]
+                  }
+                ],
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_b_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_b_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "login",
+            "variations": [
+              {
+                "name": "03 Login User A",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_a_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_a_token",
+                        "responseBodyProp": "access_token"
+                      },
+                      {
+                        "name": "e2e_user_a_refresh",
+                        "responseBodyProp": "refresh_token"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "04 Login User B",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_b_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_b_token",
+                        "responseBodyProp": "access_token"
+                      },
+                      {
+                        "name": "e2e_user_b_refresh",
+                        "responseBodyProp": "refresh_token"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getMe",
+            "variations": [
+              {
+                "name": "05 Get Me v1 (Deprecated Compatibility Check)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('v1 emits RFC 8594 deprecation headers and exact id', function () {",
+                        "  pm.expect(pm.response.headers.get('Deprecation')).to.eql('true');",
+                        "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('e2e_user_a_id'));",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getMeV2",
+            "variations": [
+              {
+                "name": "06 Get Me v2 Profile",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('v2 returns auth_provider=local and created_at', function () {",
+                        "  const data = pm.response.json();",
+                        "  pm.expect(data.auth_provider).to.eql('local');",
+                        "  pm.expect(data.created_at).to.be.a('string');",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getUserByUsername",
+            "variations": [
+              {
+                "name": "07 Lookup User B by Username",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_b_username}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Lookup resolves User B id', function () {",
+                        "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('e2e_user_b_id'));",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createFriendRequest",
+            "variations": [
+              {
+                "name": "08 User A Sends Friend Request to User B",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "recipient_id",
+                        "value": "{{e2e_user_b_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_friend_req_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "decideFriendRequest",
+            "variations": [
+              {
+                "name": "09 User B Accepts Friend Request",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "request_id",
+                        "value": "{{e2e_friend_req_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "status",
+                        "value": "accepted",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "putDirectConversation",
+            "variations": [
+              {
+                "name": "10 Open Direct Conversation A<->B",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "friend_id",
+                        "value": "{{e2e_user_b_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_room_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusSuccess": {
+                        "enabled": true
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "listMessages",
+            "variations": [
+              {
+                "name": "11 List Chat Messages in Room",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getReadState",
+            "variations": [
+              {
+                "name": "12 Get Chat Read State",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "refreshToken",
+            "variations": [
+              {
+                "name": "13 Rotate Refresh Token for User A",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "refresh_token",
+                        "value": "{{e2e_user_a_refresh}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_a_token",
+                        "responseBodyProp": "access_token"
+                      },
+                      {
+                        "name": "e2e_user_a_refresh_v2",
+                        "responseBodyProp": "refresh_token"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "logout",
+            "variations": [
+              {
+                "name": "14 Logout User A (204)",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "refresh_token",
+                        "value": "{{e2e_user_a_refresh_v2}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 204
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "revokeTokens",
+            "variations": [
+              {
+                "name": "15 Revoke All Sessions for User B",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "refresh_token",
+                        "remove": true
+                      },
+                      {
+                        "key": "revoke_all",
+                        "value": true,
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getMeV2",
+            "variations": [
+              {
+                "name": "16 User B JWT Immediately Rejected After Revoke All (401)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 401
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
