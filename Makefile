@@ -136,6 +136,9 @@ test-identity-k6:
 test-identity-chaos:
 	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) bash webchat/apitest/chaos_redis_outbox.sh
 
-test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos
+test-identity-perf:
+	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) bash webchat/apitest/perf_identity_ab.sh
+
+test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf
 
 

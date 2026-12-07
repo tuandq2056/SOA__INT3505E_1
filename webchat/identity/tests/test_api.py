@@ -511,5 +511,51 @@ async def test_database_error_returns_503_identity_unavailable(tmp_path: Path):
     uuid.UUID(body["request_id"])
 
 
+async def test_v1_deprecation_headers_v2_profile_and_operability_endpoints(
+    client,
+    tmp_path: Path,
+):
+    # Register + login local user
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"username": "lifecycle_user", "password": "password123"},
+    )
+    assert reg.status_code == 201
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "lifecycle_user", "password": "password123"},
+    )
+    tok = login.json()["access_token"]
 
+    # v1 remains 100% backward compatible while emitting RFC 8594 Deprecation headers
+    me_v1 = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {tok}"})
+    assert me_v1.status_code == 200
+    assert set(me_v1.json().keys()) == {"id", "username"}
+    assert me_v1.headers.get("deprecation") == "true"
+    assert "sunset" in me_v1.headers
+    assert '</api/v2/users/me>; rel="successor-version"' in me_v1.headers.get("link", "")
 
+    # v2 exposes auth_provider + created_at (RFC 3339 UTC)
+    me_v2 = await client.get("/api/v2/users/me", headers={"Authorization": f"Bearer {tok}"})
+    assert me_v2.status_code == 200
+    v2_body = me_v2.json()
+    assert v2_body["id"] == reg.json()["id"]
+    assert v2_body["username"] == "lifecycle_user"
+    assert v2_body["auth_provider"] == "local"
+    assert v2_body["created_at"].endswith("Z")
+
+    # /healthz/ready and /metrics operability endpoints
+    ready = await client.get("/healthz/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {
+        "status": "ok",
+        "service": "identity",
+        "database": "up",
+        "redis": "disabled",
+    }
+
+    metrics_res = await client.get("/metrics")
+    assert metrics_res.status_code == 200
+    assert "identity_users_total 1" in metrics_res.text
+    assert "identity_outbox_pending " in metrics_res.text
+    assert "identity_uptime_seconds " in metrics_res.text
