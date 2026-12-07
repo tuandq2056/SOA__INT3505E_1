@@ -14,7 +14,8 @@ DC = GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) MINIO_ACCESS_KEY=$(MINIO_
 .PHONY: help all up up-all up-db up-identity up-social up-chat up-gateway up-web up-web-dev \
         identity social chat gateway web db \
         down clean ps logs seed test test-e2e test-ui test-schema test-load test-benchmark \
-        test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-hardcore
+        test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf test-identity-hardcore \
+        gen-newman test-newman-generated
 
 help:
 	@echo "WebChat SOA - Makefile"
@@ -138,6 +139,18 @@ test-identity-chaos:
 
 test-identity-perf:
 	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) bash webchat/apitest/perf_identity_ab.sh
+
+gen-newman:
+	bash webchat/apitest/gen_newman_from_openapi.sh
+
+test-newman-generated:
+	npx --yes newman run webchat/apitest/generated/webchat.portman.postman_collection.json \
+		-e webchat/apitest/environments/webchat.local.postman_environment.json \
+		--folder "Integration Tests" --env-var "base_url=http://127.0.0.1:$(GATEWAY_PORT)" --bail
+	npx --yes newman run webchat/apitest/generated/webchat.schemathesis_fuzz.postman_collection.json \
+		-e webchat/apitest/environments/webchat.local.postman_environment.json \
+		-d webchat/apitest/generated/schemathesis_newman_data.json \
+		--folder "Integration Tests" --env-var "base_url=http://127.0.0.1:$(GATEWAY_PORT)" --bail
 
 test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf
 

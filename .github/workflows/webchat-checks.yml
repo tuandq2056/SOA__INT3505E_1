@@ -143,6 +143,17 @@ jobs:
         run: |
           schemathesis --config-file apitest/schemathesis.toml run contracts/openapi.yaml \
             --url http://127.0.0.1:8080 --include-tag Identity --checks all --max-examples 20 --suppress-health-check all
+      - name: Run Portman generated chained E2E across Identity -> Social -> Chat (Newman)
+        run: |
+          npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
+            -e apitest/environments/webchat.local.postman_environment.json \
+            --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
+      - name: Run Schemathesis payload fuzz inside chained Newman session
+        run: |
+          npx --yes newman run apitest/generated/webchat.schemathesis_fuzz.postman_collection.json \
+            -e apitest/environments/webchat.local.postman_environment.json \
+            -d apitest/generated/schemathesis_newman_data.json \
+            --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
       - name: OWASP API and Gateway edge security probe (Identity + Gateway)
         run: BASE_URL=http://127.0.0.1:8080 node apitest/security_identity_probe.mjs
       - name: Grafana k6 Identity concurrency and soak test through Gateway
