@@ -131,7 +131,7 @@ test-identity-security:
 
 test-identity-k6:
 	docker run --rm --network host -v "$(CURDIR)/webchat/apitest:/scripts:ro" \
-		-e BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) -e K6_VUS=$${K6_VUS:-20} -e K6_DURATION=$${K6_DURATION:-20s} \
+		-e BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) -e STRESS_VUS=$${STRESS_VUS:-20} -e STRESS_DURATION=$${STRESS_DURATION:-20s} \
 		grafana/k6:0.54.0 run /scripts/k6_identity_stress.js
 
 test-identity-chaos:

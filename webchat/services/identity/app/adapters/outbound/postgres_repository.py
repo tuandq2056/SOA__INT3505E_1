@@ -80,6 +80,8 @@ class PostgresUserRepository:
         )
 
     async def get_by_username(self, username: str) -> UserRecord | None:
+        if "\x00" in username:
+            return None
         stmt = select(UserModel).where(UserModel.username == username.lower())
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
@@ -93,6 +95,8 @@ class PostgresUserRepository:
         )
 
     async def get_by_id(self, user_id: str) -> UserRecord | None:
+        if "\x00" in user_id:
+            return None
         stmt = select(UserModel).where(UserModel.id == user_id)
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()

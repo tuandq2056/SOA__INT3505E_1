@@ -24,7 +24,13 @@ class RedisEventBroker:
     def __init__(self, redis_url: str) -> None:
         import redis.asyncio as aioredis
 
-        self._client = aioredis.from_url(redis_url, decode_responses=True)
+        self._client = aioredis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
+            health_check_interval=10,
+        )
 
     async def publish(self, channel: str, message: str) -> None:
         await self._client.publish(channel, message)
@@ -79,7 +85,13 @@ class RedisSessionRevocationStore:
     def __init__(self, redis_url: str) -> None:
         import redis.asyncio as aioredis
 
-        self._client = aioredis.from_url(redis_url, decode_responses=True)
+        self._client = aioredis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
+            health_check_interval=10,
+        )
         self._fallback = InMemorySessionRevocationStore()
 
     async def revoke_jti(self, jti: str, ttl_seconds: int) -> None:
@@ -165,7 +177,13 @@ class RedisLoginRateLimiter:
     def __init__(self, redis_url: str) -> None:
         import redis.asyncio as aioredis
 
-        self._client = aioredis.from_url(redis_url, decode_responses=True)
+        self._client = aioredis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
+            health_check_interval=10,
+        )
         self._fallback = InMemoryLoginRateLimiter()
 
     async def check_allowed(self, key: str) -> int | None:

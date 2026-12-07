@@ -1,5 +1,6 @@
 """Identity application use cases covering IDN1 (Auth & JWT/Refresh) and IDN2 (Profile & Lookup)."""
 
+import asyncio
 import hmac
 import json
 import logging
@@ -54,7 +55,7 @@ class RegisterUserUseCase:
     async def execute(self, username: str, password: str) -> UserRecord:
         normalized = normalize_username(username)
         validated_password = validate_password(password)
-        password_hash = self._hasher.hash_password(validated_password)
+        password_hash = await asyncio.to_thread(self._hasher.hash_password, validated_password)
         return await self._repo.create_user(username=normalized, password_hash=password_hash)
 
 
@@ -96,7 +97,11 @@ class LoginUserUseCase:
                 )
 
         user = await self._repo.get_by_username(username)
-        if user is None or not self._hasher.verify_password(password, user.password_hash):
+        password_ok = (
+            user is not None
+            and await asyncio.to_thread(self._hasher.verify_password, password, user.password_hash)
+        )
+        if not password_ok:
             if self._rate_limiter is not None:
                 await self._rate_limiter.record_failure(
                     rate_key,

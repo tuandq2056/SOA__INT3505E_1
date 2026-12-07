@@ -9,20 +9,29 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://127.0.0.1:8080}"
+COMPOSE_PROJECT="${COMPOSE_PROJECT:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WEBCHAT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$WEBCHAT_DIR"
 
+dc() {
+  if [ -n "$COMPOSE_PROJECT" ]; then
+    docker compose -p "$COMPOSE_PROJECT" "$@"
+  else
+    docker compose "$@"
+  fi
+}
+
 cleanup() {
-  docker compose start redis >/dev/null 2>&1 || true
+  dc start redis >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-BEFORE_UNPUB="$(docker compose exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE published_at IS NULL;" | tr -d '[:space:]')"
+BEFORE_UNPUB="$(dc exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE published_at IS NULL;" | tr -d '[:space:]')"
 echo "[chaos] Unpublished outbox rows before outage: $BEFORE_UNPUB"
 
 echo "[chaos] Stopping redis container to simulate broker outage..."
-docker compose stop redis >/dev/null
+dc stop redis >/dev/null
 
 STAMP="$(date +%s)_$RANDOM"
 for i in 1 2 3; do
@@ -36,7 +45,7 @@ for i in 1 2 3; do
   fi
 done
 
-DURING_UNPUB="$(docker compose exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload::text LIKE '%chaos_${STAMP}_%' AND published_at IS NULL;" | tr -d '[:space:]')"
+DURING_UNPUB="$(dc exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload_json LIKE '%chaos_${STAMP}_%' AND published_at IS NULL;" | tr -d '[:space:]')"
 echo "[chaos] Unpublished chaos outbox rows during outage: $DURING_UNPUB"
 if [ "$DURING_UNPUB" -ne 3 ]; then
   echo "[chaos] FAIL: expected 3 unpublished chaos outbox rows during outage, got $DURING_UNPUB"
@@ -44,20 +53,28 @@ if [ "$DURING_UNPUB" -ne 3 ]; then
 fi
 
 echo "[chaos] Restarting redis container and verifying outbox relay recovery..."
-docker compose start redis >/dev/null
+dc start redis >/dev/null
+
+PING_OUT=""
+for _ in $(seq 1 15); do
+  PING_OUT="$(dc exec -T redis redis-cli PING 2>/dev/null | tr -d '\r' || true)"
+  if [ "$PING_OUT" = "PONG" ]; then
+    break
+  fi
+  sleep 0.5
+done
 
 DEADLINE=$((SECONDS + 25))
 while [ "$SECONDS" -lt "$DEADLINE" ]; do
-  PUBLISHED_COUNT="$(docker compose exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload::text LIKE '%chaos_${STAMP}_%' AND published_at IS NOT NULL;" | tr -d '[:space:]')"
+  PUBLISHED_COUNT="$(dc exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload_json LIKE '%chaos_${STAMP}_%' AND published_at IS NOT NULL;" | tr -d '[:space:]')"
   if [ "$PUBLISHED_COUNT" -eq 3 ]; then
     break
   fi
   sleep 1
 done
 
-PUBLISHED_COUNT="$(docker compose exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload::text LIKE '%chaos_${STAMP}_%' AND published_at IS NOT NULL;" | tr -d '[:space:]')"
-REMAINING_UNPUB="$(docker compose exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE published_at IS NULL;" | tr -d '[:space:]')"
-PING_OUT="$(docker compose exec -T redis redis-cli PING | tr -d '\r')"
+PUBLISHED_COUNT="$(dc exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE payload_json LIKE '%chaos_${STAMP}_%' AND published_at IS NOT NULL;" | tr -d '[:space:]')"
+REMAINING_UNPUB="$(dc exec -T identity-db psql -U identity -d identity -tAc "SELECT count(*) FROM identity_outbox WHERE published_at IS NULL;" | tr -d '[:space:]')"
 echo "[chaos] Published chaos events: $PUBLISHED_COUNT/3 | Remaining unpublished: $REMAINING_UNPUB | Redis: $PING_OUT"
 
 if [ "$PUBLISHED_COUNT" -ne 3 ] || [ "$REMAINING_UNPUB" -ne 0 ] || [ "$PING_OUT" != "PONG" ]; then

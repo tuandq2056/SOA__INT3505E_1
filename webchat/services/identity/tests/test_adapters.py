@@ -91,6 +91,8 @@ async def test_postgres_repository_adapter_crud_and_collision(tmp_path: Path) ->
         user = await adapter.create_user("adapter_user", hasher.hash_password("example123"))
         assert (await adapter.get_by_username("ADAPTER_USER")) == user
         assert (await adapter.get_by_id(user.id)) == user
+        assert (await adapter.get_by_username("bad\x00user")) is None
+        assert (await adapter.get_by_id("bad\x00id")) is None
 
         with pytest.raises(DomainError) as conflict:
             await adapter.create_user("adapter_user", hasher.hash_password("example123"))

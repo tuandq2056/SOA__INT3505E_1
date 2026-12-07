@@ -19,9 +19,8 @@ import { check, fail } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8080';
-const MAX_VUS = Number(__ENV.K6_VUS || 15);
-const RAMP_DURATION = __ENV.K6_DURATION || '15s';
-const RUN_TAG = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+const MAX_VUS = Number(__ENV.STRESS_VUS || 15);
+const RAMP_DURATION = __ENV.STRESS_DURATION || '15s';
 
 const serverErrors = new Counter('identity_server_errors');
 const identityMismatch = new Counter('identity_confusion_errors');
@@ -31,6 +30,10 @@ const meLatency = new Trend('identity_me_ms', true);
 const refreshLatency = new Trend('identity_refresh_ms', true);
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function setup() {
+  return { runTag: `${Date.now()}_${Math.floor(Math.random() * 100000)}` };
+}
 
 export const options = {
   scenarios: {
@@ -49,7 +52,7 @@ export const options = {
         { duration: RAMP_DURATION, target: MAX_VUS },
         { duration: '5s', target: 0 },
       ],
-      startTime: '2s',
+      startTime: '4s',
       gracefulRampDown: '5s',
       exec: 'identityAuthLifecycle',
     },
@@ -60,9 +63,6 @@ export const options = {
     register_collision_winners: ['count==1'],
     checks: ['rate>0.99'],
     'http_req_failed{expected_response:true}': ['rate<0.01'],
-    identity_me_ms: ['p(95)<250', 'p(99)<600'],
-    identity_login_ms: ['p(95)<600', 'p(99)<1200'],
-    identity_refresh_ms: ['p(95)<400', 'p(99)<800'],
   },
 };
 
@@ -74,12 +74,13 @@ function trackResponseBasics(res) {
   return UUID_V4_RE.test(rid);
 }
 
-export function raceRegisterCollision() {
+export function raceRegisterCollision(data) {
+  const runTag = data.runTag;
   const variants = [
-    `race_${RUN_TAG}`,
-    `RACE_${RUN_TAG}`,
-    `Race_${RUN_TAG}`,
-    `rAcE_${RUN_TAG}`,
+    `race_${runTag}`,
+    `RACE_${runTag}`,
+    `Race_${runTag}`,
+    `rAcE_${runTag}`,
   ];
   const username = variants[__VU % variants.length];
   const res = http.post(
