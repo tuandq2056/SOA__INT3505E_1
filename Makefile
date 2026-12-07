@@ -13,7 +13,7 @@ DC = GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) MINIO_ACCESS_KEY=$(MINIO_
 
 .PHONY: help all up up-all up-db up-identity up-social up-chat up-gateway up-web up-web-dev \
         identity social chat gateway web db \
-        down clean ps logs seed test test-e2e test-ui
+        down clean ps logs seed test test-e2e test-ui test-schema test-load test-benchmark
 
 help:
 	@echo "WebChat SOA - Makefile"
@@ -110,6 +110,9 @@ test-schema:
 
 test-load:
 	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) WEB_URL=http://127.0.0.1:$(WEB_PORT) node webchat/apitest/load_smoke.mjs
+
+test-benchmark:
+	BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) COMPOSE_PROJECT=$(COMPOSE_PROJECT) COMPOSE_FILE=$(COMPOSE_FILE) node webchat/apitest/load_benchmark.mjs
 
 test-e2e:
 	cd webchat && RUN_FULL_E2E=1 RUN_UI_E2E=1 START_COMPOSE=0 BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) ./apitest/run.sh

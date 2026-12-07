@@ -137,6 +137,8 @@ jobs:
         run: BASE_URL=http://127.0.0.1:8080 python3 apitest/schema_check.py
       - name: Run gateway load smoke and containerized web check
         run: BASE_URL=http://127.0.0.1:8080 WEB_URL=http://127.0.0.1:5173 node apitest/load_smoke.mjs
+      - name: Run #6 TST3 dataset seed and p95 latency benchmark (CI smoke scale)
+        run: BASE_URL=http://127.0.0.1:8080 LOAD_ROOMS=5 LOAD_MSGS_PER_ROOM=200 CONCURRENCY=8 MEASURE_OPS=60 node apitest/load_benchmark.mjs
       - name: Teardown stack
         if: always()
         run: |
