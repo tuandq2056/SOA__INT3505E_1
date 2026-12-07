@@ -2,7 +2,7 @@
 
 Chat xác nhận một lần gửi khi PostgreSQL đã commit tin, `seq` và bản ghi outbox trong cùng giao dịch. Nếu người dùng mất kết nối ngay sau commit, họ có thể gửi lại cùng khóa và nội dung để lấy đúng tin đã lưu. Đơn vị triển khai là thư mục [webchat/services/chat](../).
 
-Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử phân trang theo `seq`, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Tìm kiếm và tóm tắt là các hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
+Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử và tìm kiếm tin nhắn phân trang theo `seq`, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Tóm tắt là hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
 
 ## Kiến trúc và quyền sở hữu dữ liệu
 
@@ -209,6 +209,12 @@ Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header 
 | Bù tin sau khi kết nối lại | `?after_seq=40&through_seq=45&limit=2` | Trả 41, 42 nếu có. Tiếp tục với `after_seq=42`, giữ nguyên `through_seq=45` đến khi `has_more=false`. |
 
 `has_more` cho biết còn tin trong chiều và khoảng đang hỏi. `after_seq=45&through_seq=45` trả trang rỗng. Kết hợp hai chiều, dùng `through_seq` một mình hoặc đặt `through_seq < after_seq` trả HTTP 422 với `error.code = "INVALID_RANGE"`. [Triển khai](../app/history.py) · [Kiểm thử qua gateway](../tests/e2e/test_history.py)
+
+## Tìm nội dung tin nhắn
+
+`GET /api/v1/conversations/{conversation_id}/messages/search?q=báo%20cáo` yêu cầu `can_read`. Chat tìm chuỗi con trong tin văn bản của hội thoại, giữ dấu tiếng Việt và bỏ qua khác biệt hoa thường. Chữ có dấu ở dạng dựng sẵn và dạng tổ hợp cho cùng kết quả sau khi chuẩn hóa NFC. Kết quả trả nội dung gốc.
+
+`q` bắt buộc có từ 1 đến 200 điểm mã Unicode sau khi bỏ khoảng trắng hai đầu. Trang đầu trả tối đa 30 tin khớp mới nhất theo mặc định. Để lấy trang sau, giữ nguyên `q` và đặt `before_seq` bằng `seq` của tin cuối trang trước. `limit` nhận từ 1 đến 100. Khi hết kết quả, API trả `200` với `{"items": [], "has_more": false}`. [Kiểm thử tìm kiếm](../tests/e2e/test_search.py)
 
 ## Mốc đọc khi dùng nhiều trình duyệt
 

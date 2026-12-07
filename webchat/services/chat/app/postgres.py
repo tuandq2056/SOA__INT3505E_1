@@ -3,6 +3,7 @@ import json
 import logging
 from datetime import timezone
 from pathlib import Path
+from unicodedata import normalize
 from uuid import uuid4
 
 import asyncpg
@@ -25,11 +26,15 @@ def utc(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def message(row):
+def search_text(value):
+    return normalize("NFC", normalize("NFC", value).casefold())
+
+
+def message(row, *, content=None):
     return {"id": str(row["id"]), "conversation_id": str(row["conversation_id"]), "seq": row["seq"],
             "sender": {"id": str(row["sender_id"]), "username": row["sender_username"]},
             "client_message_id": str(row["client_message_id"]), "created_at": utc(row["created_at"]),
-            "content": json.loads(row["content"])}
+            "content": json.loads(row["content"]) if content is None else content}
 
 
 def attachment(row):
@@ -64,6 +69,26 @@ class Postgres:
             query += " ORDER BY seq DESC"
         rows = await self.pool.fetch(query + " LIMIT $2", *args)
         return {"items": [message(row) for row in rows[:limit]], "has_more": len(rows) > limit}
+
+    async def search_messages(self, room, q, limit, before_seq):
+        needle = search_text(q)
+        query = """SELECT * FROM chat.messages
+                   WHERE conversation_id=$1 AND attachment_id IS NULL"""
+        args = [room]
+        if before_seq is not None:
+            query += " AND seq < $2"
+            args.append(before_seq)
+        items = []
+        # Stream in index order. Stop as soon as one further match proves there is another page.
+        async with self.pool.acquire() as db, db.transaction(readonly=True):
+            async for row in db.cursor(query + " ORDER BY seq DESC", *args):
+                content = json.loads(row["content"])
+                if content["type"] != "text" or needle not in search_text(content["text"]):
+                    continue
+                if len(items) == limit:
+                    return {"items": items, "has_more": True}
+                items.append(message(row, content=content))
+        return {"items": items, "has_more": False}
 
     async def read_state(self, room, user_id):
         return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
