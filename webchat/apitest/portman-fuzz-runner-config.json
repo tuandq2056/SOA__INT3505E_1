@@ -1,0 +1,412 @@
+{
+  "version": 1.0,
+  "$schema": "https://raw.githubusercontent.com/apideck-libraries/portman/main/src/utils/portman-config-schema.json",
+  "globals": {
+    "collectionVariables": {
+      "fuzz_username": "",
+      "fuzz_user_id": "",
+      "fuzz_token": "",
+      "fuzz_room_id": "c1000000-0000-4000-8000-000000000001"
+    },
+    "collectionPreRequestScripts": [
+      "if (!pm.collectionVariables.get('fuzz_username')) { pm.collectionVariables.set('fuzz_username', 'sch_nm_' + Date.now().toString(36).slice(-5) + Math.floor(Math.random()*900+100)); }"
+    ],
+    "rawReplacements": [
+      {
+        "searchFor": "{{baseUrl}}",
+        "replaceWith": "{{base_url}}"
+      }
+    ]
+  },
+  "tests": {
+    "contractTests": [],
+    "extendTests": [],
+    "variationTests": [],
+    "integrationTests": [
+      {
+        "name": "Schemathesis Payloads in Chained Newman Session",
+        "operations": [
+          {
+            "openApiOperationId": "register",
+            "variations": [
+              {
+                "name": "00 Setup Auth Account (Skip if Already Registered)",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{fuzz_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "SchemathesisPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Setup register returns 201 or 409', function () {",
+                        "  pm.expect([201, 409]).to.include(pm.response.code);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "login",
+            "variations": [
+              {
+                "name": "01 Setup Login & Bind Live Bearer Token",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{fuzz_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "SchemathesisPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "fuzz_token",
+                        "responseBodyProp": "access_token"
+                      },
+                      {
+                        "name": "fuzz_user_id",
+                        "responseBodyProp": "user.id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "register",
+            "variations": [
+              {
+                "name": "02 Fuzz Register with Schemathesis Payload",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_register_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Register fuzz never 500s & returns UUID X-Request-ID', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "  pm.expect(pm.response.headers.get('X-Request-ID')).to.match(/^[0-9a-f-]{36}$/i);",
+                        "  const raw = pm.response.text().toLowerCase();",
+                        "  pm.expect(raw).to.not.include('pbkdf2_sha256');",
+                        "  pm.expect(raw).to.not.include('traceback');",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "login",
+            "variations": [
+              {
+                "name": "03 Fuzz Login with Schemathesis Payload",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_login_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Login fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "  pm.expect(pm.response.headers.get('X-Request-ID')).to.match(/^[0-9a-f-]{36}$/i);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "refreshToken",
+            "variations": [
+              {
+                "name": "04 Fuzz Refresh with Schemathesis Payload",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_refresh_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Refresh fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "revokeTokens",
+            "variations": [
+              {
+                "name": "05 Fuzz Revoke (Authenticated) with Schemathesis Payload",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{fuzz_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_revoke_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Revoke fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "getUserByUsername",
+            "variations": [
+              {
+                "name": "06 Fuzz Username Lookup (Authenticated)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{fuzz_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "username",
+                        "value": "{{fuzz_lookup_username}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Lookup fuzz returns 200/404/422 without 5xx', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createFriendRequest",
+            "variations": [
+              {
+                "name": "07 Fuzz Friend Request (Social, Authenticated)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{fuzz_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_friend_request_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Social FriendRequest fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createGroupConversation",
+            "variations": [
+              {
+                "name": "08 Fuzz Group Creation (Social, Authenticated)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{fuzz_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_group_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Social Group fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "putReadState",
+            "variations": [
+              {
+                "name": "09 Fuzz Put ReadState (Chat, Authenticated)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{fuzz_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{fuzz_room_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": ".",
+                        "value": "{{{fuzz_put_read_state_body}}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Chat PutReadState fuzz never 500s', function () {",
+                        "  pm.expect(pm.response.code).to.be.below(500);",
+                        "});"
+                      ],
+                      "append": false
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

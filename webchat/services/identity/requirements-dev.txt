@@ -1,0 +1,4 @@
+-r requirements.txt
+schemathesis>=4.33,<5
+hypothesis>=6.100
+pyyaml>=6.0
