@@ -1,10 +1,11 @@
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class SocialError(Exception):
@@ -44,10 +45,6 @@ def invalid_cursor():
     return SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
 
 
-def todo(issue):
-    return SocialError("NOT_IMPLEMENTED", 501, "Chưa làm (" + issue + ").")
-
-
 @dataclass
 class User:
     id: UUID
@@ -69,8 +66,9 @@ class FriendRequestDecision(BaseModel):
 
 class GroupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=80)
-    member_ids: list[UUID] = Field(min_length=2, max_length=49)
+    # Độ dài tên và số thành viên kiểm tra ở routes.py.
+    name: str
+    member_ids: list[UUID]
 
 
 def sort_pair(user_a, user_b):
@@ -78,6 +76,18 @@ def sort_pair(user_a, user_b):
         return user_a, user_b
     else:
         return user_b, user_a
+
+
+def group_request_hash(name, member_ids):
+    member_texts = []
+    for member_id in member_ids:
+        member_texts.append(str(member_id))
+    # Sắp xếp để đảo thứ tự thành viên vẫn ra cùng một hash.
+    member_texts.sort()
+
+    text = json.dumps([name, member_texts])
+    data = text.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
 
 
 def encode_cursor(values):
