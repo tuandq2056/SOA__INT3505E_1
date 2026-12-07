@@ -2,7 +2,15 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, create_group, get_permissions, make_friends, new_person, open_direct_chat
+from tests.helpers import (
+    API,
+    check_error,
+    create_group_id,
+    get_permissions,
+    make_friends,
+    new_person,
+    open_direct_chat,
+)
 
 
 def test_friends_can_read_and_send():
@@ -50,7 +58,7 @@ def test_group_members_can_read_and_send():
     nam = new_person()
     make_friends(long, lam)
     make_friends(long, nam)
-    group_id = create_group(long, "Nhóm", [lam, nam]).json()["id"]
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
 
     for person in [long, lam, nam]:
         response = get_permissions(group_id, person)
@@ -69,6 +77,6 @@ def test_outsider_of_group_gets_404():
     stranger = new_person()
     make_friends(long, lam)
     make_friends(long, nam)
-    group_id = create_group(long, "Nhóm", [lam, nam]).json()["id"]
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
 
     check_error(get_permissions(group_id, stranger), 404, "CONVERSATION_NOT_FOUND")

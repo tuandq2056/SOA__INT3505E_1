@@ -94,6 +94,16 @@ def create_group(creator, name, members, idempotency_key=None):
     return httpx.post(API + "/conversations/groups", json=body, headers=headers)
 
 
+def create_group_id(creator, name, members):
+    response = create_group(creator, name, members)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def get_conversations(person, params):
+    return httpx.get(API + "/conversations", params=params, headers=person.headers)
+
+
 def run_at_same_time(task_a, task_b):
     results = [None, None]
 

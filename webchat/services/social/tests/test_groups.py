@@ -2,11 +2,19 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, create_group, make_friends, new_person, run_at_same_time
+from tests.helpers import (
+    API,
+    check_error,
+    create_group,
+    get_conversations,
+    make_friends,
+    new_person,
+    run_at_same_time,
+)
 
 
 def list_conversation_ids(person):
-    response = httpx.get(API + "/conversations", headers=person.headers)
+    response = get_conversations(person, {})
     assert response.status_code == 200
 
     conversation_ids = []
@@ -77,6 +85,10 @@ def test_group_member_errors():
 
     name_81_letters = "a" * 81
     error = check_error(create_group(long, name_81_letters, [lam, nam]), 422, "VALIDATION_ERROR")
+    assert error["fields"][0]["field"] == "name"
+
+    name_with_nul = "Nhóm\x00"
+    error = check_error(create_group(long, name_with_nul, [lam, nam]), 422, "VALIDATION_ERROR")
     assert error["fields"][0]["field"] == "name"
 
 

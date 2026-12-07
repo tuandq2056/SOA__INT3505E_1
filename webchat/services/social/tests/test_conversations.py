@@ -2,11 +2,15 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, create_group, make_friends, new_person, open_direct_chat
-
-
-def get_conversations(person, params):
-    return httpx.get(API + "/conversations", params=params, headers=person.headers)
+from tests.helpers import (
+    API,
+    check_error,
+    create_group_id,
+    get_conversations,
+    make_friends,
+    new_person,
+    open_direct_chat,
+)
 
 
 def get_members(person, conversation_id, params):
@@ -21,7 +25,7 @@ def test_list_has_direct_chat_and_group_newest_first():
     make_friends(long, lam)
     make_friends(long, nam)
     chat_id = open_direct_chat(long, lam)
-    group_id = create_group(long, "Nhóm", [lam, nam]).json()["id"]
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
 
     response = get_conversations(long, {})
     assert response.status_code == 200
@@ -48,24 +52,26 @@ def test_pages_have_no_duplicates_or_gaps():
         expected_ids.insert(0, chat_id)
 
     seen_ids = []
-    page_count = 0
     cursor = None
-    while True:
+    # Đọc tối đa 10 trang để test không lặp mãi nếu cursor bị lỗi.
+    for page_number in range(1, 11):
         params = {"limit": 2}
         if cursor is not None:
             params["cursor"] = cursor
 
-        body = get_conversations(long, params).json()
+        response = get_conversations(long, params)
+        assert response.status_code == 200
+        body = response.json()
         for item in body["items"]:
             seen_ids.append(item["id"])
-        page_count = page_count + 1
 
         cursor = body["next_cursor"]
         if cursor is None:
             break
 
+    assert cursor is None
+    assert page_number == 2
     assert seen_ids == expected_ids
-    assert page_count == 2
 
 
 def test_get_one_direct_chat_and_one_group():
@@ -75,7 +81,7 @@ def test_get_one_direct_chat_and_one_group():
     make_friends(long, lam)
     make_friends(long, nam)
     chat_id = open_direct_chat(long, lam)
-    group_id = create_group(long, "Nhóm", [lam, nam]).json()["id"]
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
 
     response = httpx.get(API + "/conversations/" + chat_id, headers=lam.headers)
     assert response.status_code == 200
@@ -111,7 +117,7 @@ def test_members_sorted_by_username_in_pages():
     nam = new_person()
     make_friends(long, lam)
     make_friends(long, nam)
-    group_id = create_group(long, "Nhóm", [lam, nam]).json()["id"]
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
 
     first_page = get_members(long, group_id, {"limit": 2}).json()
     next_params = {"limit": 2, "cursor": first_page["next_cursor"]}

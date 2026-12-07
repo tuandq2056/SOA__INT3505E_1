@@ -312,14 +312,13 @@ class Postgres:
         )
         return conversation_id
 
-    async def delete_expired_key(self, db, user_id, key):
+    async def delete_expired_keys(self, db, user_id):
         await db.execute(
             """
             DELETE FROM social.idempotency_keys
-            WHERE user_id = $1 AND key = $2 AND created_at < now() - interval '24 hours'
+            WHERE user_id = $1 AND created_at < now() - interval '24 hours'
             """,
             user_id,
-            key,
         )
 
     async def claim_idempotency_key(self, db, user_id, key, request_hash):
@@ -343,7 +342,8 @@ class Postgres:
             user_id,
             key,
         )
-        return {"request_hash": row["request_hash"], "response": json.loads(row["response"])}
+        saved_response = json.loads(row["response"])
+        return {"request_hash": row["request_hash"], "response": saved_response}
 
     async def save_idempotency_response(self, db, user_id, key, response):
         await db.execute(

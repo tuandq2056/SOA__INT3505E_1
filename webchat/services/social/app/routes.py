@@ -257,6 +257,15 @@ async def create_group_conversation(
             fields=[{"field": "name", "reason": "Sau khi bỏ khoảng trắng hai đầu, tên phải có từ 1 đến 80 ký tự."}],
         )
 
+    # PostgreSQL không lưu được ký tự NUL, phải chặn ở đây để trả 422 thay vì 503.
+    if "\x00" in name:
+        raise SocialError(
+            "VALIDATION_ERROR",
+            422,
+            "Tên nhóm có ký tự không hợp lệ.",
+            fields=[{"field": "name", "reason": "Tên không được chứa ký tự NUL."}],
+        )
+
     member_ids = body.member_ids
     if len(member_ids) < 2 or len(member_ids) > 49:
         raise SocialError("INVALID_MEMBERS", 422, "Nhóm cần từ 2 đến 49 thành viên, không tính người tạo.")
@@ -274,7 +283,8 @@ async def create_group_conversation(
 
     async with store.pool.acquire() as db:
         async with db.transaction():
-            await store.delete_expired_key(db, caller.id, idempotency_key)
+            # Key quá 24 giờ thì bỏ, nên gửi lại key cũ sẽ được coi như key mới.
+            await store.delete_expired_keys(db, caller.id)
 
             # Giữ chỗ key trước; request cùng key gửi cùng lúc sẽ phải chờ ở đây.
             is_new_key = await store.claim_idempotency_key(db, caller.id, idempotency_key, request_hash)
@@ -286,6 +296,7 @@ async def create_group_conversation(
 
             # Khóa các dòng bạn bè để không ai hủy kết bạn giữa chừng.
             friend_count = await store.lock_friends_among(db, caller.id, member_ids)
+            # Danh sách đã không trùng, nên đếm đủ số bạn nghĩa là ai cũng là bạn.
             if friend_count != len(member_ids):
                 raise SocialError("FRIENDSHIP_REQUIRED", 403, "Chỉ được thêm bạn bè vào nhóm.")
 
