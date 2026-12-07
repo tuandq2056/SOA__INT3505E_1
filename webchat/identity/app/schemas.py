@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 
 class CredentialsSchema(BaseModel):
@@ -52,7 +52,14 @@ class RevokeRequestSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     refresh_token: str | None = Field(default=None, min_length=16, max_length=512)
-    revoke_all: bool = False
+    revoke_all: StrictBool = False
+
+    @field_validator("refresh_token", mode="before")
+    @classmethod
+    def _reject_explicit_null_refresh_token(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("refresh_token cannot be null; omit the field instead")
+        return value
 
 
 class RevokeResponseSchema(BaseModel):

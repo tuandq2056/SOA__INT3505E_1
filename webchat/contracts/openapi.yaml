@@ -137,6 +137,8 @@ paths:
                       code: VALIDATION_ERROR
                       message: Dữ liệu không hợp lệ.
                       fields: [{ field: password, reason: required }]
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /api/v1/users/me:
     get:
@@ -1434,6 +1436,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: RATE_LIMITED (too many requests or failed authentication attempts)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
     Credentials:
@@ -1578,6 +1585,7 @@ components:
         - ALREADY_AUTHENTICATED
         - ATTACHMENT_KIND_MISMATCH
         - ATTACHMENT_IN_USE
+        - RATE_LIMITED
         - CLIENT_MESSAGE_ID_CONFLICT
 
     FriendRequestCreate:
