@@ -1,0 +1,74 @@
+name: Identity service
+
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**', 'services/**']
+    paths:
+      - 'webchat/services/identity/**'
+      - 'webchat/gateway/**'
+      - 'webchat/contracts/**'
+      - 'webchat/apitest/security_identity_probe.mjs'
+      - 'webchat/apitest/chaos_redis_outbox.sh'
+      - '.github/workflows/identity.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'webchat/services/identity/**'
+      - 'webchat/gateway/**'
+      - 'webchat/contracts/**'
+      - 'webchat/apitest/security_identity_probe.mjs'
+      - 'webchat/apitest/chaos_redis_outbox.sh'
+      - '.github/workflows/identity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: identity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Identity unit, lint & contract tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webchat/services/identity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Identity dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+      - name: Ruff lint & pytest suite
+        run: ruff check . && python -m pytest -q
+
+  live-gateway:
+    name: Identity + Gateway isolated verification
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: webchat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Start isolated Identity + Postgres + Redis + Gateway stack
+        run: |
+          docker compose -p identity-ci up -d --build --wait identity-db redis identity
+          docker compose -p identity-ci up -d --build --no-deps --wait gateway
+      - name: OWASP API and Gateway edge security probe
+        run: BASE_URL=http://127.0.0.1:8080 node apitest/security_identity_probe.mjs
+      - name: Chaos recovery test for Redis outage and Identity Transactional Outbox
+        run: BASE_URL=http://127.0.0.1:8080 COMPOSE_PROJECT=identity-ci bash apitest/chaos_redis_outbox.sh
+      - name: Show Identity and Gateway logs on failure
+        if: failure()
+        run: docker compose -p identity-ci logs --tail=80 identity gateway redis
+      - name: Teardown isolated Identity stack
+        if: always()
+        run: docker compose -p identity-ci down -v --remove-orphans || true

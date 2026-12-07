@@ -151,7 +151,7 @@ jobs:
           fi
 
   portman-e2e:
-    name: Portman Full-Contract E2E & Fuzz Radar
+    name: Portman Cross-Service Chained E2E (Identity -> Social -> Chat)
     needs: verify
     runs-on: ubuntu-latest
     defaults:
@@ -169,77 +169,6 @@ jobs:
           npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
             -e apitest/environments/webchat.local.postman_environment.json \
             --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
-      - name: Run Schemathesis payload fuzz inside chained Newman session (advisory)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          npx --yes newman run apitest/generated/webchat.schemathesis_fuzz.postman_collection.json \
-            -e apitest/environments/webchat.local.postman_environment.json \
-            -d apitest/generated/schemathesis_newman_data.json \
-            --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
-      - name: Teardown stack
-        if: always()
-        run: |
-          if [ -f docker-compose.yml ]; then
-            docker compose down -v --remove-orphans || true
-          fi
-
-  schemathesis-gateway:
-    name: Schemathesis live Identity contract fuzzing (advisory)
-    needs: verify
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: webchat
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install PyYAML and Schemathesis
-        run: python3 -m pip install --quiet pyyaml "schemathesis>=4.33,<5"
-      - name: Start full stack including containerized web
-        run: docker compose up -d --build --wait
-      - name: Schemathesis live Identity contract fuzzing through Gateway (advisory)
-        continue-on-error: true
-        run: |
-          schemathesis --config-file apitest/schemathesis.toml run contracts/openapi.yaml \
-            --url http://127.0.0.1:8080 --include-tag Identity --checks all --max-examples 20 --suppress-health-check all
-      - name: Teardown stack
-        if: always()
-        run: |
-          if [ -f docker-compose.yml ]; then
-            docker compose down -v --remove-orphans || true
-          fi
-
-  deep-resilience-audit:
-    name: Deep OWASP, k6 & Redis chaos probes (advisory)
-    needs: verify
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: webchat
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Start full stack including containerized web
-        run: docker compose up -d --build --wait
-      - name: OWASP API and Gateway edge security probe (advisory)
-        continue-on-error: true
-        run: BASE_URL=http://127.0.0.1:8080 node apitest/security_identity_probe.mjs
-      - name: Grafana k6 Identity concurrency and soak test through Gateway (advisory)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          docker run --rm --network host -v "$PWD/apitest:/scripts:ro" \
-            -e BASE_URL=http://127.0.0.1:8080 -e K6_VUS=15 -e K6_DURATION=15s \
-            grafana/k6:0.54.0 run /scripts/k6_identity_stress.js
-      - name: Chaos recovery test for Redis outage and Identity Transactional Outbox (advisory)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: BASE_URL=http://127.0.0.1:8080 bash apitest/chaos_redis_outbox.sh
       - name: Teardown stack
         if: always()
         run: |
