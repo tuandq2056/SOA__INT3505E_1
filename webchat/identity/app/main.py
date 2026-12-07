@@ -92,7 +92,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine, session_factory = create_engine_and_sessionmaker(resolved_settings.database_url)
+        engine, session_factory = create_engine_and_sessionmaker(
+            resolved_settings.database_url,
+            pool_size=resolved_settings.db_pool_size,
+            max_overflow=resolved_settings.db_max_overflow,
+            pool_recycle=resolved_settings.db_pool_recycle,
+            command_timeout=resolved_settings.db_command_timeout,
+        )
         app.state.settings = resolved_settings
         app.state.engine = engine
         app.state.session_factory = session_factory

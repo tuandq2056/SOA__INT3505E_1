@@ -200,3 +200,35 @@ async def test_postgres_refresh_token_repository_rotation_and_revocation(tmp_pat
 
     await engine.dispose()
 
+
+def test_create_engine_applies_postgres_pool_tuning(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import db as db_mod
+
+    captured: list[tuple[str, dict]] = []
+
+    def fake_create_async_engine(url: str, **kwargs):
+        captured.append((url, kwargs))
+        return object()
+
+    monkeypatch.setattr(db_mod, "create_async_engine", fake_create_async_engine)
+
+    db_mod.create_engine_and_sessionmaker("sqlite+aiosqlite:///:memory:")
+    assert captured[-1][1] == {"future": True}
+
+    db_mod.create_engine_and_sessionmaker(
+        "postgresql+asyncpg://u:p@identity-db:5432/identity",
+        pool_size=12,
+        max_overflow=24,
+        pool_recycle=900,
+        command_timeout=7,
+    )
+    assert captured[-1][1] == {
+        "future": True,
+        "pool_pre_ping": True,
+        "pool_size": 12,
+        "max_overflow": 24,
+        "pool_recycle": 900,
+        "connect_args": {"command_timeout": 7},
+    }
+
+

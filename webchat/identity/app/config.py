@@ -13,6 +13,10 @@ class Settings:
     refresh_token_pepper: str = ""
     google_oauth_enabled: bool = False
     auto_create_tables: bool = True
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
+    db_command_timeout: int = 10
 
 
 def get_settings() -> Settings:
@@ -33,4 +37,8 @@ def get_settings() -> Settings:
         refresh_token_pepper=os.getenv("REFRESH_TOKEN_PEPPER", jwt_secret),
         google_oauth_enabled=os.getenv("GOOGLE_OAUTH_ENABLED", "false").lower() == "true",
         auto_create_tables=os.getenv("AUTO_CREATE_TABLES", "true").lower() == "true",
+        db_pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+        db_max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
+        db_pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "1800")),
+        db_command_timeout=int(os.getenv("DB_COMMAND_TIMEOUT", "10")),
     )
