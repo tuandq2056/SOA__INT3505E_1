@@ -85,7 +85,7 @@ Client gọi `POST /api/v1/conversations/{conversation_id}/attachments` bằng B
 
 Client gửi `content={"type":"file","attachment_id":"<uuid>"}` hoặc tương tự với audio. Chat kiểm tra người tải, phòng, tình trạng sử dụng, hạn pending và loại. Tra idempotency đi trước kiểm tra tệp đã dùng, nên replay hợp lệ vẫn lấy được ACK. Tin đã lưu chứa `content.attachment`, gồm cả `duration_ms` với audio.
 
-`GET /api/v1/conversations/{conversation_id}/attachments/{attachment_id}/content` kiểm tra `can_read`. Trước khi gắn, chỉ uploader đọc được tệp còn hạn. Sau khi gắn, người có quyền đọc phòng nhận bytes cùng `Content-Type`, `Content-Disposition` và `Cache-Control: private, no-store`. Hạn pending chặn truy cập và gắn tin. Việc thu hồi dung lượng vật lý cho upload gián đoạn, tệp hết hạn và dòng outbox cũ cần chính sách lưu trữ của môi trường triển khai.
+`GET /api/v1/conversations/{conversation_id}/attachments/{attachment_id}/content` kiểm tra `can_read`. Trước khi gắn, chỉ uploader đọc được tệp còn hạn. Sau khi gắn, người có quyền đọc phòng nhận bytes cùng `Content-Type`, `Content-Disposition` và `Cache-Control: private, no-store`. Khi hết 24 giờ, tệp chờ hết quyền tải và gắn tin ngay. Chat quét mỗi phút để xóa các tệp chờ hết hạn và upload bị gián đoạn khỏi MinIO và PostgreSQL. Nếu MinIO tạm lỗi, Chat giữ bản ghi để thử lại.
 
 ## Bản đồ mã nguồn
 
@@ -99,7 +99,7 @@ Các đường dẫn dưới đây tính từ `webchat/services/chat/`.
 | `app/socket.py` | Vòng đời WebSocket, xác thực, subscribe/unsubscribe, định tuyến ACK, đăng ký phòng và fan-out. |
 | `app/postgres.py` | Transaction ghi tin, replay, truy vấn counter, dựng Message và worker outbox qua asyncpg. |
 | `app/models.py`, `migrations/versions/` | Model SQLAlchemy và các revision Alembic cho schema `chat`. |
-| `app/media.py` | Upload/download REST, kiểm tra metadata và adapter MinIO. |
+| `app/media.py`, `app/upload_form.py` | Upload/download REST, giới hạn byte khi đọc multipart, kiểm tra metadata và thu hồi tệp hết hạn trong MinIO. |
 | `app/main.py`, `app/error_handlers.py` | Factory `create_app()` ghép adapter, quản lý vòng đời worker và đăng ký handler toàn cục cho lỗi HTTP. |
 | `Dockerfile`, `requirements.txt` | Image chạy Chat và các target riêng cho test. Image chạy thật dùng user `chat`. |
 | `compose.yaml`, `.env.example`, `deploy/` | PostgreSQL, MinIO, migration, Chat và gateway Nginx. Dockerfile MinIO cài gói server từ Alpine. |

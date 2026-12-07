@@ -17,6 +17,9 @@ services:
       CHAT_USER_JWT_KEY: ${CHAT_USER_JWT_KEY}
       CHAT_SERVICE_JWT_KEY: ${CHAT_SERVICE_JWT_KEY}
       SOCIAL_BASE_URL: http://social-test:8001
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
     volumes: [../../contracts:/contracts:ro]
     depends_on:
       gateway: {condition: service_started}

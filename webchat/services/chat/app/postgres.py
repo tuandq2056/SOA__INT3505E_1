@@ -108,7 +108,8 @@ class Postgres:
             if isinstance(command.content, Media):
                 attachment_id = command.content.attachment_id
                 row = await db.fetchrow("""SELECT *, expires_at <= clock_timestamp() AS expired FROM chat.attachments
-                                           WHERE id=$1 AND conversation_id=$2 AND uploader_id=$3 FOR UPDATE""",
+                                           WHERE id=$1 AND conversation_id=$2 AND uploader_id=$3
+                                             AND upload_complete FOR UPDATE""",
                                         attachment_id, room, user.id)
                 if row is None:
                     raise ChatError("ATTACHMENT_NOT_FOUND", 404, "Attachment not found.")
@@ -119,6 +120,7 @@ class Postgres:
                 if row["kind"] != command.content.type:
                     raise ChatError("ATTACHMENT_KIND_MISMATCH", 422, "Attachment kind differs from message type.")
                 content = {"type": row["kind"], "attachment": attachment(row)}
+                await db.execute("UPDATE chat.attachments SET expires_at='infinity' WHERE id=$1", attachment_id)
 
             seq = await db.fetchval("""UPDATE chat.conversation_counter SET last_seq=last_seq+1
                                        WHERE conversation_id=$1 RETURNING last_seq""", room)
