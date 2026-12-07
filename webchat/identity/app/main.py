@@ -1,6 +1,9 @@
+import asyncio
+import logging
+import os
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -43,8 +46,17 @@ def _error_response(
     )
 
 
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s [identity] %(name)s %(message)s",
+    )
+
+_http_logger = logging.getLogger("identity.http")
+
+
 class RequestIdMiddleware(BaseHTTPMiddleware):
-    """Attach a request_id to every request; echo it in the response header."""
+    """Attach a request_id to every request, log it, and echo X-Request-ID."""
 
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
@@ -52,8 +64,27 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request_id = _resolve_request_id(request.headers.get("X-Request-ID"))
         request.state.request_id = request_id
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            _http_logger.exception(
+                "Unhandled request error (request_id=%s method=%s path=%s)",
+                request_id,
+                request.method,
+                request.url.path,
+            )
+            raise
         response.headers["X-Request-ID"] = request_id
+        log_fn = _http_logger.debug if request.url.path == "/healthz" else (
+            _http_logger.warning if response.status_code >= 400 else _http_logger.info
+        )
+        log_fn(
+            "request_id=%s method=%s path=%s status=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+        )
         return response
 
 
@@ -62,16 +93,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine, session_factory = create_engine_and_sessionmaker(resolved_settings.database_url)
+        engine, session_factory = create_engine_and_sessionmaker(
+            resolved_settings.database_url,
+            pool_size=resolved_settings.db_pool_size,
+            max_overflow=resolved_settings.db_max_overflow,
+            pool_recycle=resolved_settings.db_pool_recycle,
+            command_timeout=resolved_settings.db_command_timeout,
+        )
         app.state.settings = resolved_settings
         app.state.engine = engine
         app.state.session_factory = session_factory
         if resolved_settings.auto_create_tables:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+
+        relay_task: asyncio.Task[None] | None = None
+        broker = None
+        if resolved_settings.redis_url:
+            from app.adapters.outbound.postgres_repository import PostgresOutboxRepository
+            from app.adapters.outbound.redis_adapter import RedisEventBroker
+            from app.application.use_cases import DispatchOutboxUseCase
+
+            broker = RedisEventBroker(resolved_settings.redis_url)
+            relay_logger = logging.getLogger("identity.outbox")
+
+            async def _relay_loop() -> None:
+                interval = max(0.1, resolved_settings.outbox_poll_interval_seconds)
+                while True:
+                    try:
+                        async with session_factory() as session:
+                            use_case = DispatchOutboxUseCase(
+                                outbox_repo=PostgresOutboxRepository(session),
+                                broker=broker,
+                            )
+                            dispatched = await use_case.execute(batch_size=100)
+                        if dispatched >= 100:
+                            continue
+                    except Exception:
+                        relay_logger.exception("Identity outbox relay iteration failed")
+                    await asyncio.sleep(interval)
+
+            relay_task = asyncio.create_task(_relay_loop())
+
         try:
             yield
         finally:
+            if relay_task is not None:
+                relay_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await relay_task
+            if broker is not None:
+                await broker.close()
             await engine.dispose()
 
     app = FastAPI(title="WebChat Identity Service", version="0.1.0", lifespan=lifespan)
@@ -85,7 +157,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if exc.fields
             else None
         )
-        return _error_response(request_id, exc.status_code, exc.code, exc.message, fields)
+        response = _error_response(request_id, exc.status_code, exc.code, exc.message, fields)
+        if exc.code == "OAUTH_STATE_INVALID":
+            response.delete_cookie(
+                key="wc_google_flow",
+                path="/api/v1/auth/google",
+                httponly=True,
+                secure=resolved_settings.google_cookie_secure,
+                samesite="lax",
+            )
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

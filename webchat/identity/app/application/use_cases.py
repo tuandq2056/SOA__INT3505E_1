@@ -1,10 +1,34 @@
-"""Identity application use cases covering IDN1 (Auth & JWT) and IDN2 (Profile & Lookup)."""
+"""Identity application use cases covering IDN1 (Auth & JWT/Refresh) and IDN2 (Profile & Lookup)."""
 
+import hmac
+import json
+import logging
+import re
+import secrets
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from app.domain.models import DomainError, UserRecord
-from app.domain.ports import PasswordHasherPort, TokenProviderPort, UserRepositoryPort
+from app.domain.ports import (
+    EventBrokerPort,
+    GoogleOAuthClientPort,
+    OAuthFlowRepositoryPort,
+    OAuthIdentityRepositoryPort,
+    OutboxRepositoryPort,
+    PasswordHasherPort,
+    RefreshTokenRepositoryPort,
+    TokenProviderPort,
+    UserRepositoryPort,
+)
+from app.domain.security import generate_oauth_token, generate_pkce_pair, sign_jwt, verify_jwt
 from app.domain.validation import normalize_username, validate_password
+
+_auth_logger = logging.getLogger("identity.auth")
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,6 +37,8 @@ class AuthSession:
     token_type: str
     expires_in: int
     user: UserRecord
+    refresh_token: str | None = None
+    refresh_expires_in: int | None = None
 
 
 class RegisterUserUseCase:
@@ -30,17 +56,19 @@ class RegisterUserUseCase:
 
 
 class LoginUserUseCase:
-    """IDN1: Verify credentials and issue a Bearer access token."""
+    """IDN1: Verify credentials and issue a Bearer access token + hashed refresh token."""
 
     def __init__(
         self,
         repo: UserRepositoryPort,
         hasher: PasswordHasherPort,
         tokens: TokenProviderPort,
+        refresh_repo: RefreshTokenRepositoryPort | None = None,
     ) -> None:
         self._repo = repo
         self._hasher = hasher
         self._tokens = tokens
+        self._refresh_repo = refresh_repo
 
     async def execute(self, username: str, password: str) -> AuthSession:
         user = await self._repo.get_by_username(username)
@@ -51,20 +79,179 @@ class LoginUserUseCase:
                 status_code=401,
             )
 
-        token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
+        access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
+        refresh_token: str | None = None
+        refresh_expires_in: int | None = None
+        if self._refresh_repo is not None:
+            refresh_token = self._tokens.generate_refresh_token()
+            token_hash = self._tokens.hash_refresh_token(refresh_token)
+            refresh_expires_in = self._tokens.refresh_token_ttl_seconds
+            expires_at = datetime.now(UTC) + timedelta(seconds=refresh_expires_in)
+            await self._refresh_repo.create_token(
+                user_id=user.id,
+                family_id=str(uuid.uuid4()),
+                token_hash=token_hash,
+                expires_at=expires_at,
+            )
+
         return AuthSession(
-            access_token=token,
+            access_token=access_token,
             token_type="Bearer",
             expires_in=self._tokens.token_ttl_seconds,
             user=user,
+            refresh_token=refresh_token,
+            refresh_expires_in=refresh_expires_in,
         )
 
 
-class GoogleOAuthUseCase:
-    """IDN1: Optional Google OAuth flow (returns 501 GOOGLE_DISABLED when disabled)."""
+class RefreshSessionUseCase:
+    """IDN1: Rotate hashed refresh token with family reuse detection."""
 
-    def __init__(self, enabled: bool) -> None:
+    def __init__(
+        self,
+        repo: UserRepositoryPort,
+        tokens: TokenProviderPort,
+        refresh_repo: RefreshTokenRepositoryPort,
+    ) -> None:
+        self._repo = repo
+        self._tokens = tokens
+        self._refresh_repo = refresh_repo
+
+    async def execute(self, raw_refresh_token: str) -> AuthSession:
+        now = datetime.now(UTC)
+        token_hash = self._tokens.hash_refresh_token(raw_refresh_token)
+        record = await self._refresh_repo.get_by_hash(token_hash)
+        if record is None:
+            raise DomainError("UNAUTHENTICATED", "Phiên đăng nhập không hợp lệ.", 401)
+
+        if record.revoked_at is not None:
+            revoked = await self._refresh_repo.revoke_family(record.family_id, now)
+            _auth_logger.warning(
+                "Refresh token reuse detected: family_id=%s user_id=%s revoked_count=%s",
+                record.family_id,
+                record.user_id,
+                revoked,
+            )
+            raise DomainError("UNAUTHENTICATED", "Refresh token đã bị thu hồi.", 401)
+
+        if _ensure_utc(record.expires_at) <= now:
+            await self._refresh_repo.revoke_family(record.family_id, now)
+            raise DomainError("UNAUTHENTICATED", "Phiên đăng nhập đã hết hạn.", 401)
+
+        user = await self._repo.get_by_id(record.user_id)
+        if user is None:
+            await self._refresh_repo.revoke_family(record.family_id, now)
+            raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
+
+        new_raw_refresh = self._tokens.generate_refresh_token()
+        new_hash = self._tokens.hash_refresh_token(new_raw_refresh)
+        refresh_ttl = self._tokens.refresh_token_ttl_seconds
+        rotated = await self._refresh_repo.rotate_token(
+            old_token_id=record.id,
+            user_id=user.id,
+            family_id=record.family_id,
+            new_token_hash=new_hash,
+            new_expires_at=now + timedelta(seconds=refresh_ttl),
+            now=now,
+        )
+        if rotated is None:
+            await self._refresh_repo.revoke_family(record.family_id, now)
+            _auth_logger.warning(
+                "Concurrent refresh token reuse detected: family_id=%s user_id=%s",
+                record.family_id,
+                record.user_id,
+            )
+            raise DomainError("UNAUTHENTICATED", "Refresh token đã bị thu hồi.", 401)
+
+        new_access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
+        return AuthSession(
+            access_token=new_access_token,
+            token_type="Bearer",
+            expires_in=self._tokens.token_ttl_seconds,
+            user=user,
+            refresh_token=new_raw_refresh,
+            refresh_expires_in=refresh_ttl,
+        )
+
+
+class LogoutUseCase:
+    """IDN1: Idempotently revoke the refresh token family on logout."""
+
+    def __init__(
+        self,
+        tokens: TokenProviderPort,
+        refresh_repo: RefreshTokenRepositoryPort,
+    ) -> None:
+        self._tokens = tokens
+        self._refresh_repo = refresh_repo
+
+    async def execute(self, raw_refresh_token: str) -> None:
+        token_hash = self._tokens.hash_refresh_token(raw_refresh_token)
+        record = await self._refresh_repo.get_by_hash(token_hash)
+        if record is not None:
+            await self._refresh_repo.revoke_family(record.family_id, datetime.now(UTC))
+
+
+class RevokeTokensUseCase:
+    """IDN1: Revoke a caller's specific refresh family or all active refresh tokens."""
+
+    def __init__(
+        self,
+        tokens: TokenProviderPort,
+        refresh_repo: RefreshTokenRepositoryPort,
+    ) -> None:
+        self._tokens = tokens
+        self._refresh_repo = refresh_repo
+
+    async def execute(
+        self,
+        user_id: str,
+        refresh_token: str | None = None,
+        revoke_all: bool = False,
+    ) -> int:
+        now = datetime.now(UTC)
+        if revoke_all or not refresh_token:
+            return await self._refresh_repo.revoke_all_for_user(user_id, now)
+
+        token_hash = self._tokens.hash_refresh_token(refresh_token)
+        record = await self._refresh_repo.get_by_hash(token_hash)
+        if record is None or record.user_id != user_id:
+            return 0
+        return await self._refresh_repo.revoke_family(record.family_id, now)
+
+
+def _derive_google_username(email: str) -> str:
+    local = email.split("@", 1)[0].lower()
+    cleaned = re.sub(r"[^a-z0-9_]", "_", local).strip("_")
+    base = (cleaned or "user")[:24]
+    if len(base) < 3:
+        base = f"user_{base}".strip("_")
+    return f"{base}_{secrets.token_hex(3)}"[:32]
+
+
+class GoogleOAuthUseCase:
+    """IDN1/IDN3: Google OAuth 2.0 Authorization Code + PKCE S256 + single-use state."""
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        cookie_secret: str = "",
+        flow_repo: OAuthFlowRepositoryPort | None = None,
+        oauth_identity_repo: OAuthIdentityRepositoryPort | None = None,
+        google_client: GoogleOAuthClientPort | None = None,
+        tokens: TokenProviderPort | None = None,
+        refresh_repo: RefreshTokenRepositoryPort | None = None,
+        flow_ttl_seconds: int = 300,
+    ) -> None:
         self._enabled = enabled
+        self._cookie_secret = cookie_secret
+        self._flow_repo = flow_repo
+        self._oauth_identity_repo = oauth_identity_repo
+        self._google_client = google_client
+        self._tokens = tokens
+        self._refresh_repo = refresh_repo
+        self._flow_ttl_seconds = flow_ttl_seconds
 
     def ensure_enabled(self) -> None:
         if not self._enabled:
@@ -73,10 +260,137 @@ class GoogleOAuthUseCase:
                 message="Đăng nhập Google chưa được bật.",
                 status_code=501,
             )
-        raise DomainError(
-            code="GOOGLE_DISABLED",
-            message="Đăng nhập Google chưa được bật.",
-            status_code=501,
+
+    async def start_flow(self) -> tuple[str, str]:
+        self.ensure_enabled()
+        if self._google_client is None or self._flow_repo is None or self._tokens is None:
+            raise DomainError(
+                code="GOOGLE_UNAVAILABLE",
+                message="Cấu hình đăng nhập Google chưa đầy đủ.",
+                status_code=503,
+            )
+
+        state = generate_oauth_token(32)
+        nonce = generate_oauth_token(24)
+        code_verifier, code_challenge = generate_pkce_pair()
+        state_hash = self._tokens.hash_refresh_token(state)
+
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=self._flow_ttl_seconds)
+        await self._flow_repo.create_flow(
+            state_hash=state_hash,
+            code_verifier=code_verifier,
+            nonce=nonce,
+            expires_at=expires_at,
+        )
+
+        now_ts = int(now.timestamp())
+        flow_cookie = sign_jwt(
+            {
+                "sub": state_hash,
+                "state": state,
+                "aud": "google-oauth-flow",
+                "iss": "webchat-identity",
+                "iat": now_ts,
+                "exp": now_ts + self._flow_ttl_seconds,
+            },
+            self._cookie_secret,
+        )
+        authorize_url = self._google_client.build_authorize_url(
+            state=state,
+            nonce=nonce,
+            code_challenge=code_challenge,
+        )
+        return authorize_url, flow_cookie
+
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        state: str,
+        cookie_value: str | None,
+    ) -> AuthSession:
+        self.ensure_enabled()
+        if (
+            self._google_client is None
+            or self._flow_repo is None
+            or self._oauth_identity_repo is None
+            or self._tokens is None
+            or self._refresh_repo is None
+        ):
+            raise DomainError(
+                code="GOOGLE_UNAVAILABLE",
+                message="Cấu hình đăng nhập Google chưa đầy đủ.",
+                status_code=503,
+            )
+
+        if not cookie_value or not state:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "Trạng thái đăng nhập Google không hợp lệ.",
+                400,
+            )
+
+        try:
+            claims = verify_jwt(
+                cookie_value,
+                secret=self._cookie_secret,
+                expected_audience="google-oauth-flow",
+                expected_issuer="webchat-identity",
+            )
+        except DomainError as exc:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "Phiên xác thực Google đã hết hạn hoặc không hợp lệ.",
+                400,
+            ) from exc
+
+        cookie_state = claims.get("state")
+        if not isinstance(cookie_state, str) or not hmac.compare_digest(cookie_state, state):
+            raise DomainError("OAUTH_STATE_INVALID", "State OAuth không khớp.", 400)
+
+        now = datetime.now(UTC)
+        state_hash = self._tokens.hash_refresh_token(state)
+        flow = await self._flow_repo.consume_flow(state_hash, now)
+        if flow is None or _ensure_utc(flow.expires_at) <= now:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "State OAuth đã được sử dụng hoặc đã hết hạn.",
+                400,
+            )
+
+        google_user = await self._google_client.exchange_code(
+            code=code,
+            code_verifier=flow.code_verifier,
+        )
+
+        user = await self._oauth_identity_repo.get_user_by_provider("google", google_user.sub)
+        if user is None:
+            candidate_username = _derive_google_username(google_user.email)
+            user = await self._oauth_identity_repo.create_user_with_oauth(
+                provider="google",
+                provider_user_id=google_user.sub,
+                email=google_user.email,
+                username=candidate_username,
+            )
+
+        access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
+        refresh_token = self._tokens.generate_refresh_token()
+        refresh_hash = self._tokens.hash_refresh_token(refresh_token)
+        refresh_ttl = self._tokens.refresh_token_ttl_seconds
+        await self._refresh_repo.create_token(
+            user_id=user.id,
+            family_id=str(uuid.uuid4()),
+            token_hash=refresh_hash,
+            expires_at=now + timedelta(seconds=refresh_ttl),
+        )
+        return AuthSession(
+            access_token=access_token,
+            token_type="Bearer",
+            expires_in=self._tokens.token_ttl_seconds,
+            user=user,
+            refresh_token=refresh_token,
+            refresh_expires_in=refresh_ttl,
         )
 
 
@@ -128,3 +442,39 @@ class InternalGetUserUseCase:
                 status_code=404,
             )
         return user
+
+
+class DispatchOutboxUseCase:
+    """Publish pending Identity outbox events to the async broker and mark published."""
+
+    def __init__(
+        self,
+        outbox_repo: OutboxRepositoryPort,
+        broker: EventBrokerPort,
+        channel: str = "webchat:identity:events",
+    ) -> None:
+        self._outbox_repo = outbox_repo
+        self._broker = broker
+        self._channel = channel
+
+    async def execute(self, batch_size: int = 100) -> int:
+        events = await self._outbox_repo.fetch_unpublished(limit=batch_size)
+        if not events:
+            return 0
+
+        published_ids: list[str] = []
+        for event in events:
+            envelope = json.dumps(
+                {
+                    "id": event.id,
+                    "type": event.event_type,
+                    "aggregate_id": event.aggregate_id,
+                    "payload": json.loads(event.payload_json),
+                    "created_at": _ensure_utc(event.created_at).isoformat(),
+                }
+            )
+            await self._broker.publish(self._channel, envelope)
+            published_ids.append(event.id)
+
+        await self._outbox_repo.mark_published(published_ids, datetime.now(UTC))
+        return len(published_ids)

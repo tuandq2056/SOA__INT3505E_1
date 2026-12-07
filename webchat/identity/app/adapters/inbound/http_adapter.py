@@ -8,33 +8,59 @@ application use cases.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, status
+from fastapi import APIRouter, Depends, Path, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import ValidationError
 
 from app.application.use_cases import (
+    AuthSession,
     GoogleOAuthUseCase,
     InternalGetUserUseCase,
     LoginUserUseCase,
+    LogoutUseCase,
     LookupUserByUsernameUseCase,
+    RefreshSessionUseCase,
     RegisterUserUseCase,
+    RevokeTokensUseCase,
 )
+from app.config import Settings
 from app.deps import (
+    get_app_settings,
     get_current_user,
     get_google_oauth_use_case,
     get_internal_user_use_case,
     get_login_use_case,
+    get_logout_use_case,
     get_lookup_username_use_case,
+    get_refresh_use_case,
     get_register_use_case,
+    get_revoke_use_case,
     require_service_token,
 )
-from app.domain.models import UserRecord
+from app.domain.models import DomainError, ErrorFieldDetail, UserRecord
 from app.schemas import (
     CredentialsSchema,
+    GoogleExchangeSchema,
     LoginRequestSchema,
     PublicUserSchema,
+    RefreshRequestSchema,
+    RevokeRequestSchema,
+    RevokeResponseSchema,
     TokenResponseSchema,
 )
 
 router = APIRouter()
+
+
+def _session_to_response(session: AuthSession) -> TokenResponseSchema:
+    return TokenResponseSchema(
+        access_token=session.access_token,
+        token_type="Bearer",
+        expires_in=session.expires_in,
+        refresh_token=session.refresh_token,
+        refresh_expires_in=session.refresh_expires_in,
+        user=PublicUserSchema(id=session.user.id, username=session.user.username),
+    )
 
 
 @router.get("/healthz", tags=["Health"])
@@ -43,7 +69,7 @@ async def healthz() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# IDN1: Registration, Password Login & Google OAuth Endpoints
+# IDN1: Registration, Password Login, Refresh/Revoke & Google OAuth Endpoints
 # ---------------------------------------------------------------------------
 
 
@@ -72,26 +98,118 @@ async def login(
     use_case: Annotated[LoginUserUseCase, Depends(get_login_use_case)],
 ) -> TokenResponseSchema:
     session = await use_case.execute(username=body.username, password=body.password)
-    return TokenResponseSchema(
-        access_token=session.access_token,
-        token_type="Bearer",
-        expires_in=session.expires_in,
-        user=PublicUserSchema(id=session.user.id, username=session.user.username),
+    return _session_to_response(session)
+
+
+@router.post(
+    "/api/v1/auth/refresh",
+    status_code=status.HTTP_200_OK,
+    response_model=TokenResponseSchema,
+    tags=["Identity"],
+)
+async def refresh_token(
+    body: RefreshRequestSchema,
+    use_case: Annotated[RefreshSessionUseCase, Depends(get_refresh_use_case)],
+) -> TokenResponseSchema:
+    session = await use_case.execute(body.refresh_token)
+    return _session_to_response(session)
+
+
+@router.post(
+    "/api/v1/auth/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Identity"],
+)
+async def logout(
+    body: RefreshRequestSchema,
+    use_case: Annotated[LogoutUseCase, Depends(get_logout_use_case)],
+) -> None:
+    await use_case.execute(body.refresh_token)
+
+
+@router.post(
+    "/api/v1/auth/revoke",
+    status_code=status.HTTP_200_OK,
+    response_model=RevokeResponseSchema,
+    tags=["Identity"],
+)
+async def revoke_tokens(
+    body: RevokeRequestSchema,
+    current_user: Annotated[UserRecord, Depends(get_current_user)],
+    use_case: Annotated[RevokeTokensUseCase, Depends(get_revoke_use_case)],
+) -> RevokeResponseSchema:
+    revoked = await use_case.execute(
+        user_id=current_user.id,
+        refresh_token=body.refresh_token,
+        revoke_all=body.revoke_all,
     )
+    return RevokeResponseSchema(revoked=revoked)
 
 
 @router.get("/api/v1/auth/google/start", tags=["Identity"])
 async def google_start(
     use_case: Annotated[GoogleOAuthUseCase, Depends(get_google_oauth_use_case)],
-) -> None:
-    use_case.ensure_enabled()
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> RedirectResponse:
+    authorize_url, flow_cookie = await use_case.start_flow()
+    response = RedirectResponse(url=authorize_url, status_code=status.HTTP_302_FOUND)
+    response.set_cookie(
+        key="wc_google_flow",
+        value=flow_cookie,
+        max_age=300,
+        path="/api/v1/auth/google",
+        httponly=True,
+        secure=settings.google_cookie_secure,
+        samesite="lax",
+    )
+    return response
 
 
-@router.post("/api/v1/auth/google/exchange", tags=["Identity"])
+@router.post(
+    "/api/v1/auth/google/exchange",
+    status_code=status.HTTP_200_OK,
+    response_model=TokenResponseSchema,
+    tags=["Identity"],
+)
 async def google_exchange(
+    request: Request,
     use_case: Annotated[GoogleOAuthUseCase, Depends(get_google_oauth_use_case)],
-) -> None:
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> JSONResponse:
+    # Contract requires checking feature flag before reading/parsing the request body.
     use_case.ensure_enabled()
+    try:
+        raw_body = await request.json()
+        parsed = GoogleExchangeSchema.model_validate(raw_body)
+    except ValueError as exc:
+        raise DomainError("VALIDATION_ERROR", "Dữ liệu không hợp lệ.", 422) from exc
+    except ValidationError as exc:
+        fields = [
+            ErrorFieldDetail(
+                field=".".join(str(part) for part in err["loc"]),
+                reason=err["type"],
+            )
+            for err in exc.errors()
+        ]
+        raise DomainError("VALIDATION_ERROR", "Dữ liệu không hợp lệ.", 422, fields=fields) from exc
+
+    session = await use_case.exchange_code(
+        code=parsed.code,
+        state=parsed.state,
+        cookie_value=request.cookies.get("wc_google_flow"),
+    )
+    response = JSONResponse(
+        content=_session_to_response(session).model_dump(),
+        status_code=status.HTTP_200_OK,
+    )
+    response.delete_cookie(
+        key="wc_google_flow",
+        path="/api/v1/auth/google",
+        httponly=True,
+        secure=settings.google_cookie_secure,
+        samesite="lax",
+    )
+    return response
 
 
 # ---------------------------------------------------------------------------

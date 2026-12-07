@@ -63,6 +63,13 @@ def main() -> int:
         if ref_name not in rest_schemas:
             failures.append(f"asyncapi.yaml references missing OpenAPI schema: {ref_name}")
 
+    for name, schema in rest_schemas.items():
+        if isinstance(schema, dict) and schema.get("type") == "object":
+            if schema.get("additionalProperties") is not False:
+                failures.append(
+                    f"openapi.yaml schema {name} must set additionalProperties: false"
+                )
+
     if failures:
         print("Shared contract check failed:", file=sys.stderr)
         for item in failures:
@@ -71,6 +78,7 @@ def main() -> int:
 
     print(
         f"Shared contract check passed: OpenAPI defines {', '.join(REQUIRED_REST_SCHEMAS)}; "
+        f"all object schemas enforce additionalProperties: false; "
         f"AsyncAPI references {', '.join(sorted(ws_refs))}."
     )
     return 0

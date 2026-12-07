@@ -7,6 +7,7 @@ const webPort = Number(process.env.WEBCHAT_E2E_WEB_PORT ?? 5174);
 const liveWebPort = Number(process.env.WEBCHAT_E2E_LIVE_WEB_PORT ?? 5175);
 const fullLiveWebPort = Number(process.env.WEBCHAT_E2E_FULL_LIVE_WEB_PORT ?? 5176);
 const liveGatewayUrl = (process.env.WEBCHAT_LIVE_GATEWAY_URL ?? '').trim().replace(/\/+$/, '');
+const liveContainerWebUrl = (process.env.WEBCHAT_LIVE_WEB_URL ?? '').trim().replace(/\/+$/, '');
 const apiOrigin = `http://127.0.0.1:${apiPort}`;
 const webOrigin = `http://127.0.0.1:${webPort}`;
 
@@ -62,20 +63,26 @@ export default defineConfig({
     {
       name: 'full-live-e2e',
       testMatch: '**/full-live.spec.ts',
-      use: { ...devices['Desktop Chrome'], ...browserOpts, baseURL: `http://127.0.0.1:${fullLiveWebPort}` },
+      use: {
+        ...devices['Desktop Chrome'],
+        ...browserOpts,
+        baseURL: liveContainerWebUrl || `http://127.0.0.1:${fullLiveWebPort}`,
+      },
     },
   ],
-  webServer: liveGatewayUrl
-    ? [
-        {
-          command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${fullLiveWebPort} --strictPort --bypass-lock`,
-          url: `http://127.0.0.1:${fullLiveWebPort}`,
-          env: { VITE_API_BASE_URL: liveGatewayUrl, VITE_API_MODE: 'live', VITE_WS_URL: '' },
-          reuseExistingServer: false,
-          timeout: 60_000,
-        },
-      ]
-    : [
+  webServer: liveContainerWebUrl
+    ? undefined
+    : liveGatewayUrl
+      ? [
+          {
+            command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${fullLiveWebPort} --strictPort --bypass-lock`,
+            url: `http://127.0.0.1:${fullLiveWebPort}`,
+            env: { VITE_API_BASE_URL: liveGatewayUrl, VITE_API_MODE: 'live', VITE_WS_URL: '' },
+            reuseExistingServer: false,
+            timeout: 60_000,
+          },
+        ]
+      : [
         {
           command: `node node_modules/@stoplight/prism-cli/dist/index.js mock ../contracts/openapi.yaml -h 127.0.0.1 -p ${apiPort}`,
           url: `${apiOrigin}/api/v1/users/me`,

@@ -106,10 +106,41 @@ jobs:
         if: hashFiles('webchat/apitest/run.sh') != ''
         run: |
           chmod +x apitest/run.sh
-          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 apitest/run.sh
+          KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 WEBCHAT_LIVE_WEB_URL=http://127.0.0.1:5173 apitest/run.sh
       - name: Teardown stack
         if: always()
         run: |
           if [ -f docker-compose.yml ]; then
             docker compose down -v --remove-orphans || true
           fi
+
+  load-smoke:
+    name: Gateway load smoke & containerized web check
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webchat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML for OpenAPI schema check
+        run: python3 -m pip install --quiet pyyaml
+      - name: Start full stack including containerized web
+        run: docker compose up -d --build --wait
+      - name: Verify live OpenAPI schemas and X-Request-ID
+        run: BASE_URL=http://127.0.0.1:8080 python3 apitest/schema_check.py
+      - name: Run gateway load smoke and containerized web check
+        run: BASE_URL=http://127.0.0.1:8080 WEB_URL=http://127.0.0.1:5173 node apitest/load_smoke.mjs
+      - name: Teardown stack
+        if: always()
+        run: |
+          if [ -f docker-compose.yml ]; then
+            docker compose down -v --remove-orphans || true
+          fi
+

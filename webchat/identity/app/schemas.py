@@ -37,7 +37,28 @@ class TokenResponseSchema(BaseModel):
     access_token: str
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
+    refresh_token: str | None = None
+    refresh_expires_in: int | None = None
     user: PublicUserSchema
+
+
+class RefreshRequestSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=16, max_length=512)
+
+
+class RevokeRequestSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str | None = Field(default=None, min_length=16, max_length=512)
+    revoke_all: bool = False
+
+
+class RevokeResponseSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revoked: int
 
 
 class ErrorFieldSchema(BaseModel):

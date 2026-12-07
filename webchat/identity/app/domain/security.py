@@ -3,13 +3,42 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
+import uuid
 from typing import Any
 
 from app.domain.models import DomainError
 
 _PBKDF2_ITERATIONS = 210_000
 _TOKEN_TTL_SECONDS = 3600
+
+
+def generate_refresh_token() -> str:
+    """Generate a high-entropy URL-safe opaque refresh token (384 bits)."""
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(raw_token: str, pepper: str) -> str:
+    """Derive a keyed SHA-256 digest for storing and looking up refresh tokens."""
+    return hmac.new(
+        pepper.encode("utf-8"),
+        raw_token.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate a RFC 7636 PKCE (code_verifier, S256 code_challenge) pair."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def generate_oauth_token(nbytes: int = 32) -> str:
+    """Generate a random URL-safe state or nonce value for OAuth flows."""
+    return secrets.token_urlsafe(nbytes)
 
 
 def hash_password(password: str) -> str:
@@ -73,6 +102,7 @@ def issue_access_token(
         "iss": issuer,
         "iat": issued_at,
         "exp": issued_at + ttl_seconds,
+        "jti": str(uuid.uuid4()),
     }
     return sign_jwt(payload, secret)
 

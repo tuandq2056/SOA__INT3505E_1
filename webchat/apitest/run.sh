@@ -92,6 +92,11 @@ for col in "${COLLECTIONS[@]}"; do
   fi
 done
 
+if [ -f "apitest/e2e_identity_flow.mjs" ]; then
+  echo ">>> Running Identity + Gateway black-box E2E flow"
+  BASE_URL="$BASE_URL" node apitest/e2e_identity_flow.mjs
+fi
+
 if [ "$RUN_FULL_E2E" = "1" ] && [ -f "apitest/ws/e2e_chat_flow.mjs" ]; then
   echo ">>> Running full REST + WebSocket E2E flow"
   BASE_URL="$BASE_URL" node apitest/ws/e2e_chat_flow.mjs
@@ -102,7 +107,16 @@ if [ "${RUN_UI_E2E:-0}" = "1" ] && [ -f "web/package.json" ]; then
   if [ ! -d "web/node_modules" ]; then
     npm --prefix web ci --no-audit --no-fund
   fi
-  WEBCHAT_LIVE_GATEWAY_URL="$BASE_URL" npm --prefix web run test:e2e:live
+  if [ -n "${WEBCHAT_LIVE_WEB_URL:-}" ]; then
+    for i in $(seq 1 30); do
+      if curl -fsS --max-time 3 "${WEBCHAT_LIVE_WEB_URL}/healthz" >/dev/null 2>&1; then
+        echo "[OK] containerized web ready at ${WEBCHAT_LIVE_WEB_URL}"
+        break
+      fi
+      sleep 2
+    done
+  fi
+  WEBCHAT_LIVE_GATEWAY_URL="$BASE_URL" WEBCHAT_LIVE_WEB_URL="${WEBCHAT_LIVE_WEB_URL:-}" npm --prefix web run test:e2e:live
 fi
 
 echo "=== API integration checks passed ==="

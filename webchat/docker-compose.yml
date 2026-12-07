@@ -55,6 +55,15 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   identity:
     build:
       context: ./identity
@@ -63,9 +72,16 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
       SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
       JWT_ISSUER: ${JWT_ISSUER:-webchat-identity}
-      GOOGLE_OAUTH_ENABLED: "false"
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_OAUTH_ENABLED: ${GOOGLE_OAUTH_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/api/v1/auth/google/callback}
+      GOOGLE_COOKIE_SECURE: ${GOOGLE_COOKIE_SECURE:-true}
     depends_on:
       identity-db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz')\""]
@@ -140,6 +156,22 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    depends_on:
+      gateway:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
 volumes:
   identity_db_data:
