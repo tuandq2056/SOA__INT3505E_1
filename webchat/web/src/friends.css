@@ -56,12 +56,30 @@
 
 .friends-tabs button {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   padding: 15px 0 17px;
   background: transparent;
   color: #8292a5;
   font-size: .875rem;
   font-weight: 550;
   white-space: nowrap;
+}
+
+.friends-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e5484d;
+  color: white;
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .friends-tabs button[aria-selected="true"] {
@@ -86,20 +104,6 @@
   padding: 24px clamp(22px, 4vw, 58px) 36px;
   scrollbar-width: thin;
   scrollbar-color: #c6d5e2 transparent;
-}
-
-.friends-mock-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 20px;
-  color: #8195a9;
-  font-size: .75rem;
-  line-height: 1.7;
-}
-
-.friends-mock-note svg {
-  margin-top: 2px;
 }
 
 .friend-feedback {

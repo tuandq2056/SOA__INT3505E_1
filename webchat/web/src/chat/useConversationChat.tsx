@@ -1,14 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth/AuthProvider';
-import { api, apiBaseUrl, apiMode, errorMessage, isAbortError } from '../lib/api';
+import { api, apiBaseUrl, errorMessage, isAbortError } from '../lib/api';
 import type { Conversation, Message, ReadState, UnreadSummary } from '../lib/api';
 import { ChatConnection } from './realtime';
 import type { ConnectionState, PendingMessage } from './realtime';
-import { createMockSocketFactory } from './mockSocket';
 import { mergeConversationMessages } from './messageState';
 
-interface ConversationData {
+export interface ConversationData {
   messages: Message[];
   initialized: boolean;
   historyLoading: boolean;
@@ -32,12 +31,7 @@ const initialData: ConversationData = {
 };
 
 const initialConnection: ConnectionState = { status: 'connecting', conversationId: null, latestSeq: 0 };
-const isMock = apiMode === 'mock';
 type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary';
-
-function mergeMessages(...pages: Message[][]): Message[] {
-  return [...new Map(pages.flat().map(message => [message.id, message])).values()].sort((a, b) => a.seq - b.seq);
-}
 
 function socketUrl(): string {
   const configured = import.meta.env.VITE_WS_URL?.trim();
@@ -49,10 +43,11 @@ function socketUrl(): string {
   return url.toString();
 }
 
-interface ChatRuntime {
+export interface ChatRuntime {
   conversations: Record<string, ConversationData>;
   connection: ConnectionState;
   pending: PendingMessage[];
+  ensureConversations: (ids: string[]) => void;
   activate: (id: string) => void;
   deactivate: (id: string) => void;
   reload: (id: string) => void;
@@ -75,9 +70,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const [protocolError, setProtocolError] = useState('');
   const engine = useRef<ChatConnection | null>(null);
   const activeId = useRef<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const generation = useRef(0);
   const requests = useRef(new Map<string, AbortController>());
-  const mockFactory = useRef<ReturnType<typeof createMockSocketFactory> | null>(null);
 
   const update = useCallback((id: string, transform: (previous: ConversationData) => ConversationData) => {
     const previous = dataRef.current[id] ?? initialData;
@@ -104,8 +99,8 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         ...previous, readLoading: false, readError: '', readSnapshotSeq: result.latest_seq,
         readState: {
           ...result,
-          latest_seq: isMock ? result.latest_seq : Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
-          unread_text_count: result.unread_text_count + (isMock ? 0 : extra),
+          latest_seq: Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
+          unread_text_count: result.unread_text_count + extra,
         },
       };
     });
@@ -133,8 +128,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const page = await api.listMessages(accessToken, id, { limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
-      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, page.items, user?.id ?? '', !isMock), initialized: true, historyLoading: false, hasMore: page.has_more }));
-      if (activeId.current === id) engine.current?.subscribe(id, Math.max(0, ...dataRef.current[id].messages.map(message => message.seq)));
+      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, page.items, user?.id ?? ''), initialized: true, historyLoading: false, hasMore: page.has_more }));
+      const maxSeq = Math.max(0, ...dataRef.current[id].messages.map(message => message.seq));
+      engine.current?.subscribe(id, maxSeq, { active: activeId.current === id });
     } catch (cause) {
       if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) update(id, previous => ({ ...previous, historyLoading: false, historyError: errorMessage(cause) }));
     } finally {
@@ -145,22 +141,22 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user || !accessToken) return;
     const version = generation.current;
-    if (isMock && !mockFactory.current) mockFactory.current = createMockSocketFactory({ user });
     let current: ChatConnection | undefined;
     try {
       current = new ChatConnection({
         accessToken, userId: user.id, url: socketUrl(),
-        socketFactory: isMock ? mockFactory.current! : undefined,
-        fetchMessages: async (id, options) => {
-          const remote = await api.listMessages(accessToken, id, options);
-          if (!isMock || !mockFactory.current) return remote;
-          const local = mockFactory.current.readMessages(id, options);
-          const merged = mergeMessages(remote.items, local.items).filter(message => message.seq > options.after_seq && message.seq <= options.through_seq);
-          return { items: merged.slice(0, options.limit), has_more: remote.has_more || local.has_more || merged.length > options.limit };
-        },
-        onMessage: message => {
-          if (generation.current !== version) return;
-          update(message.conversation_id, previous => ({ ...previous, ...mergeConversationMessages(previous, [message], user.id, !isMock) }));
+        fetchMessages: (id, options) => api.listMessages(accessToken, id, options),
+        onMessages: batch => {
+          if (generation.current !== version || batch.length === 0) return;
+          const byConversation = new Map<string, Message[]>();
+          for (const message of batch) {
+            const list = byConversation.get(message.conversation_id) ?? [];
+            list.push(message);
+            byConversation.set(message.conversation_id, list);
+          }
+          for (const [conversationId, messages] of byConversation) {
+            update(conversationId, previous => ({ ...previous, ...mergeConversationMessages(previous, messages, user.id) }));
+          }
         },
         onState: next => { if (generation.current === version) setConnection(next); },
         onPending: next => { if (generation.current === version) setPending(next); },
@@ -169,8 +165,13 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       });
       engine.current = current;
       current.connect();
-      const selected = activeId.current;
-      if (selected && dataRef.current[selected]?.initialized) current.subscribe(selected, Math.max(0, ...dataRef.current[selected].messages.map(message => message.seq)));
+      if (activeId.current) current.setActiveConversation(activeId.current);
+      for (const [id, record] of Object.entries(dataRef.current)) {
+        if (record.initialized) {
+          current.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: id === activeId.current });
+        }
+      }
+      if (activeId.current) current.setActiveConversation(activeId.current);
     } catch (cause) {
       setConnection({ status: 'error', conversationId: activeId.current, latestSeq: 0, error: cause instanceof Error ? cause.message : 'Không thể mở kết nối trò chuyện.' });
     }
@@ -183,14 +184,25 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, [accessToken, user, logout, update]);
 
+  const ensureConversations = useCallback((ids: string[]) => {
+    for (const id of ids) {
+      if (!id) continue;
+      const record = dataRef.current[id];
+      if (!record?.initialized && !requests.current.has(`history:${id}`)) void loadHistory(id);
+      if (!record?.readState && !requests.current.has(`read:${id}`)) void loadReadState(id);
+    }
+  }, [loadHistory, loadReadState]);
+
   const activate = useCallback((id: string) => {
     if (activeId.current !== id) setProtocolError('');
     activeId.current = id;
+    setActiveConversationId(id);
+    engine.current?.setActiveConversation(id);
     const record = dataRef.current[id];
     if (!record?.initialized) {
       if (!requests.current.has(`history:${id}`)) void loadHistory(id);
     } else {
-      engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)));
+      engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: true });
     }
     if (!record?.readState && !requests.current.has(`read:${id}`)) void loadReadState(id);
   }, [loadHistory, loadReadState]);
@@ -198,7 +210,8 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const deactivate = useCallback((id: string) => {
     if (activeId.current !== id) return;
     activeId.current = null;
-    engine.current?.unsubscribe(id);
+    setActiveConversationId(null);
+    engine.current?.setActiveConversation(null);
   }, []);
 
   const reload = useCallback((id: string) => {
@@ -217,7 +230,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       const page = await api.listMessages(accessToken, id, { before_seq: before, limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
       const older = page.items.filter(message => message.seq < before);
-      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, older, user?.id ?? '', !isMock), hasMore: page.has_more && older.length > 0 }));
+      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, older, user?.id ?? ''), hasMore: page.has_more && older.length > 0 }));
     } catch (cause) {
       if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) update(id, previous => ({ ...previous, historyError: errorMessage(cause) }));
     } finally {
@@ -249,7 +262,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     const { controller, key, version } = startRequest('mark', id);
     requests.current.get(`read:${id}`)?.abort();
     requests.current.get(`summary:${id}`)?.abort();
-    update(id, previous => ({ ...previous, markingRead: true, readLoading: false, readError: '', summary: null, summaryLoading: false, summaryError: '' }));
+    update(id, previous => ({ ...previous, markingRead: true, readLoading: false, readError: '', summaryLoading: false, summaryError: '' }));
     try {
       const result = await api.putReadState(accessToken, id, through, controller.signal);
       if (!controller.signal.aborted && generation.current === version) updateReadState(id, result);
@@ -277,12 +290,46 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, startRequest, update]);
 
+  const activeRecord = activeConversationId ? conversations[activeConversationId] : undefined;
+  useEffect(() => {
+    const id = activeConversationId;
+    if (!id || !activeRecord) return;
+    if (
+      !activeRecord.initialized ||
+      activeRecord.historyLoading ||
+      !activeRecord.readState ||
+      activeRecord.readState.unread_text_count <= 0 ||
+      activeRecord.markingRead ||
+      activeRecord.readLoading ||
+      activeRecord.readError ||
+      activeRecord.summaryLoading ||
+      activeRecord.summary ||
+      activeRecord.summaryError ||
+      activeRecord.messages.length === 0
+    ) {
+      return;
+    }
+    const through = Math.min(Math.max(...activeRecord.messages.map(message => message.seq)), activeRecord.readState.latest_seq);
+    if (through <= activeRecord.readState.last_read_seq) return;
+
+    const timer = window.setTimeout(() => {
+      if (activeId.current === id) void markRead(id);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [activeConversationId, activeRecord, markRead]);
+
   const value = useMemo<ChatRuntime>(() => ({
     conversations, connection: { ...connection, error: protocolError || connection.error }, pending,
-    activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread,
-  }), [conversations, connection, protocolError, pending, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread]);
+    ensureConversations, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread,
+  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+}
+
+export function useChatRuntime(): ChatRuntime {
+  const runtime = useContext(ChatContext);
+  if (!runtime) throw new Error('useChatRuntime requires ChatRuntimeProvider');
+  return runtime;
 }
 
 export function useConversationChat(conversation: Conversation) {
@@ -297,7 +344,7 @@ export function useConversationChat(conversation: Conversation) {
   }, [id, activate, deactivate]);
   const data = runtime.conversations[id] ?? initialData;
   return {
-    ...data, isMock, connection: runtime.connection,
+    ...data, connection: runtime.connection,
     pending: runtime.pending.filter(message => message.conversationId === id && !data.messages.some(committed => committed.sender.id === user?.id && committed.client_message_id === message.clientMessageId)),
     loadOlder: () => { void runtime.loadOlder(id); }, reloadHistory: () => runtime.reload(id),
     sendText: (text: string) => runtime.sendText(id, text), retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,

@@ -1,6 +1,6 @@
 # Đối chiếu frontend với hợp đồng API
 
-Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, chat text, mốc đọc và tóm tắt tin chưa đọc. Chế độ mock dùng REST Prism và demo gửi tin trong bộ nhớ tab; chế độ live dùng client WebSocket theo AsyncAPI. Cần kiểm thử với backend thật để xác nhận lưu trữ và trao đổi giữa hai tài khoản.
+Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, chat text, mốc đọc và tóm tắt tin chưa đọc. Ứng dụng hoạt động thuần ở chế độ **live** (không còn chế độ Prism/mock transport), kết nối trực tiếp Gateway/backend qua REST và WebSocket theo OpenAPI/AsyncAPI.
 
 Nguồn đối chiếu: [OpenAPI](../webchat/contracts/openapi.yaml), [AsyncAPI](../webchat/contracts/asyncapi.yaml), [API client](../webchat/web/src/lib/api.ts), [AuthProvider](../webchat/web/src/auth/AuthProvider.tsx) và các màn hình trong [components](../webchat/web/src/components/).
 
@@ -28,60 +28,36 @@ Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 opera
 | `GET /conversations/{conversation_id}/members` | `listConversationMembers` | Chưa có màn hình thành viên nhóm. |
 | `POST /conversations/{conversation_id}/attachments` | `uploadAttachment` | Chưa có gửi tệp/ghi âm. |
 | `GET /conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | Chưa có tải/phát nội dung tệp; lịch sử chỉ hiện tên attachment nếu có. |
-| `GET /conversations/{conversation_id}/messages` | `listMessages` | Đọc lịch sử, hiển thị tăng dần theo `seq`, tải tin cũ bằng `before_seq`. |
+| `GET /conversations/{conversation_id}/messages` | `listMessages` | Đọc lịch sử, hiển thị tăng dần theo `seq`, tải tin cũ bằng `before_seq` và đồng bộ phần thiếu bằng `after_seq`/`through_seq`. |
 | `GET /conversations/{conversation_id}/messages/search` | `searchMessages` | Chưa có tìm kiếm nội dung tin nhắn. Ô tìm hội thoại không gọi operation này. |
 | `GET /conversations/{conversation_id}/read-state` | `getReadState` | Mốc đọc của bản thân và số tin văn bản chưa đọc. |
 | `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Nút đánh dấu chủ động, chặn vượt phần đã tải và snapshot server; không tự đánh dấu khi mở hội thoại. |
 | `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | POST không body, hiển thị ready/empty, nguồn/phạm vi/snapshot, lỗi và thử lại; không thay đổi mốc đọc. |
 
-Client gửi `Authorization: Bearer <access_token>` cho request có xác thực. Token và thời điểm hết hạn nằm trong `sessionStorage`; hồ sơ hiện tại được lấy lại từ `/users/me`. Lỗi hiển thị theo `error.code`; phản hồi `401` của request có xác thực xóa phiên, kể cả khi body trống. Client giữ `error.related_id` cho trường hợp lời mời ngược chiều đã tồn tại.
+Client gửi `Authorization: Bearer <access_token>` cho request có xác thực (không gửi header `Prefer` hay tham số mock). Token và thời điểm hết hạn nằm trong `sessionStorage`; hồ sơ hiện tại được lấy lại từ `/users/me`. Lỗi hiển thị theo `error.code`; phản hồi `401` của request có xác thực xóa phiên, kể cả khi body trống. Client giữ `error.related_id` cho trường hợp lời mời ngược chiều đã tồn tại.
 
-## Bộ dữ liệu Prism cho frontend
+## Chế độ vận hành Live và hạ tầng Docker
 
-Prism chạy tại `http://localhost:4010`. Đây là các example cố định, không phải cơ sở dữ liệu có trạng thái. `VITE_API_MODE=mock` cho phép API client chọn example bằng `Prefer`; chế độ `live` không gửi các header chọn mock.
+- Frontend cấu hình qua `VITE_API_BASE_URL=http://127.0.0.1:8080` (origin Gateway, không kèm `/api/v1`) và tùy chọn `VITE_WS_URL` (`ws://` hoặc `wss://` trỏ tới `/ws/v1/chat`). Biến `VITE_API_MODE` và cơ chế Prism/mock đã được loại bỏ hoàn toàn.
+- Khởi chạy toàn bộ dịch vụ backend (Identity, Social, Chat, PostgreSQL, Redis, MinIO, Nginx Gateway) từ thư mục gốc repo bằng `make up-all` (hoặc `docker compose -f webchat/docker-compose.yml up -d --build`), và nạp dữ liệu mẫu bằng `make seed` nếu cần tài khoản demo (`long` / `example123`).
 
-| Người dùng | ID | Trạng thái ban đầu từ góc nhìn Long |
-| --- | --- | --- |
-| `long` | `a1000000-0000-4000-8000-000000000001` | Người dùng hiện tại; `/users/me` và login cùng hồ sơ. |
-| `lam` | `a1000000-0000-4000-8000-000000000002` | Chưa là bạn, chưa có lời mời trong hai danh sách ban đầu; có thể demo gửi lời mời. |
-| `nghia` | `a1000000-0000-4000-8000-000000000003` | Bạn hiện tại. |
-| `tuan` | `a1000000-0000-4000-8000-000000000004` | Đã gửi lời mời cho Long. |
-| `minh` | `a1000000-0000-4000-8000-000000000005` | Long đã gửi lời mời cho Minh. |
+## Chat, WebSocket và đồng bộ khi kết nối lại (Issue #24)
 
-Lookup có các example `long`, `lam`, `nghia`, `tuan`, `minh`; example `lam` gốc được giữ đầu tiên. Trong chế độ mock, client chọn example trùng tên chính xác hoặc chọn response `404` cho tên ngoài bộ mẫu. Backend thật thực hiện tra cứu theo contract.
+Client trong [realtime.ts](../webchat/web/src/chat/realtime.ts) và [messageState.ts](../webchat/web/src/chat/messageState.ts) hỗ trợ frame xác thực, subscribe/unsubscribe, gửi text, ACK, push và error. Xác thực gửi ngay khi socket mở qua frame `session.authenticate`, không đặt token trên URL; `session.ready.user_id` phải khớp `/users/me`. Lỗi phiên hoặc hết hạn đóng kết nối và xóa phiên.
 
-| Operation | Example frontend dùng | Dữ liệu |
-| --- | --- | --- |
-| `GET /friends` | `longFriends` mặc định | Nghia; `next_cursor: null`. |
-| `GET /friend-requests?direction=incoming` | `incomingPending` | Request `f1000000-0000-4000-8000-000000000003`: Tuan → Long. |
-| `GET /friend-requests?direction=outgoing` | `outgoingPending` | Request `f1000000-0000-4000-8000-000000000004`: Long → Minh. |
-| `GET /friend-requests` với trạng thái khác `pending` | `emptyRequests` | Danh sách rỗng trong bộ dữ liệu ban đầu. |
-| `POST /friend-requests` | `replayed` mặc định `200` | Request `f1000000-0000-4000-8000-000000000001`: Long → Lam, `pending`; gửi lại có thể trả chính request cũ. |
-| `PATCH /friend-requests/{id}` | `acceptedIncoming`, `declinedIncoming` | Cùng request Tuan → Long, trả đúng quyết định. |
-| `PATCH /friend-requests/{id}` | `cancelledOutgoing`, `cancelledLam` | Hủy đúng request Long → Minh hoặc Long → Lam. |
-| `PUT /conversations/direct/{friend_id}` | `longOpens`, `longOpensNghia`, `longOpensTuan`, `longOpensMinh` | Peer lần lượt Lam/Nghia/Tuan/Minh; ID hội thoại có hậu tố `001`/`003`/`004`/`005`. |
-| `GET /conversations/{id}/messages` | `identityDemo` cho hội thoại `c1000000-0000-4000-8000-000000000001` | Ba tin có cả Long và Lam, kiểm tra hai phía bong bóng tin nhắn. |
-| `GET /conversations/{id}/messages` | `emptyHistory` cho hội thoại khác trong mock | Không lấy lịch sử của Long–Lam để hiển thị dưới tên một peer khác. |
+Luồng phục hồi kết nối (Issue #24):
 
-Hội thoại Long–Lam có thể còn lịch sử dù hai người không còn là bạn: contract hủy kết bạn vẫn cho đọc lịch sử chat riêng. Các example `longOpensTuan`/`longOpensMinh` mô tả thời điểm đã chấp nhận kết bạn, không thay đổi danh sách bạn bè ban đầu.
+1. Khi mất kết nối, client retry theo backoff giới hạn (`1s, 2s, 4s, 8s, 15s`) hoặc kết nối lại thủ công qua nút **Kết nối lại**.
+2. Sau khi kết nối lại, client xác thực lại (`session.authenticate` → `session.ready`) và subscribe lại (`conversation.subscribe` → `conversation.subscribed` với `latest_seq`).
+3. Trong lúc phòng đang `syncing`, các sự kiện `message.created` đến trong lúc đồng bộ được giữ trong `room.buffer` theo `message.id`.
+4. Client tải phần tin bị lỡ bằng `GET /api/v1/conversations/{id}/messages?after_seq=...&through_seq=...` tới snapshot `latest_seq`, phân trang `limit=100` (giới hạn `MAX_BACKFILL_PAGES = 100` và chặn vòng lặp không tiến triển).
+5. Kết quả REST backfill và `room.buffer` được gộp theo lô (`batch deduplicated merge`), khử trùng theo `message.id`, sắp tăng dần theo `seq` và đẩy vào state qua `mergeConversationMessages`.
+6. Sau khi phòng chuyển `ready`, các tin đang chờ (`pending`) giữ nguyên `client_message_id` và nội dung để thực hiện **pending replay**. ACK timeout/lỗi retryable cho phép gửi lại chủ động; lỗi không cho retry giữ nguyên nguyên nhân. Có dọn socket, timer và request khi đăng xuất.
 
-Các example gốc của buổi review tuần 12, như `accepted` với request Long → Lam và `lamOpens` với caller Lam, được giữ nguyên. Frontend chọn example theo góc nhìn Long để không nhầm người gửi/người nhận hay peer. Những example gốc và bộ dữ liệu tuần 13 không mô phỏng một phiên lưu trữ chung.
+`GET /read-state` lấy mốc đọc ban đầu; giao diện chỉ chuyển mốc đọc sau response `PUT /read-state` thành công và xem tóm tắt không tự đánh dấu đã đọc. Khi đọc lịch sử mới hoặc nhận tin realtime chéo thời điểm, frontend đối chiếu các tin văn bản mới để giữ đúng số `unread_text_count`.
 
-Sau tạo/chấp nhận/hủy/xóa, server Prism vẫn trả bộ mẫu ban đầu khi tải lại. Thông báo thành công chỉ xác nhận response thao tác; cần backend thật để kiểm chứng lưu trữ, quyền tác nhân, tính duy nhất, cạnh tranh giữa thao tác và đồng bộ hai tài khoản. Việc đổi `Prefer` không phải triển khai nghiệp vụ của Prism.
+## Kiểm chứng E2E và phần còn lại
 
-## Chat và WebSocket
-
-Client trong [realtime.ts](../webchat/web/src/chat/realtime.ts) hỗ trợ frame xác thực, subscribe/unsubscribe, gửi text, ACK, push và error. Xác thực gửi ngay khi socket mở, không đặt token trên URL; `session.ready.user_id` phải khớp `/users/me`. Lỗi phiên hoặc hết hạn đóng kết nối và xóa phiên.
-
-Khi reconnect, client xác thực lại, subscribe, giữ các sự kiện mới trong buffer và tải phần thiếu bằng `after_seq`/`through_seq` tới snapshot `latest_seq`, có phân trang và chặn vòng lặp không tiến triển. Tin được gộp theo ID, sắp theo seq. Tin chưa được xác nhận giữ nguyên client ID và nội dung khi replay; ACK timeout/lỗi retryable cho phép gửi lại chủ động. Lỗi không cho retry chỉ hiển thị nguyên nhân. Có dọn socket, timer và request khi đăng xuất.
-
-Prism không hỗ trợ WebSocket. [mockSocket.ts](../webchat/web/src/chat/mockSocket.ts) mô phỏng các frame cho tin của chính người dùng trong bộ nhớ tab, hiển thị nhãn rõ trên màn hình. Tin mô phỏng không lưu sau tải lại, không đồng bộ hai tài khoản và không kiểm chứng quyền kết bạn. REST read-state/tóm tắt vẫn dùng Prism; bộ mẫu Long có last_read=10, latest=12, unread=1, nguồn seq11 của Lâm. Các tin gửi cục bộ không thay đổi snapshot REST cố định này.
-
-`GET read-state` dùng `longUnread`; `PUT` dùng example tương ứng mốc 10/11/12, vượt 12 trả `READ_AHEAD`. Summary dùng `longReady`, còn trạng thái rỗng và lỗi có example trong hợp đồng. Giao diện chỉ chuyển mốc đọc sau response cập nhật; xem summary không gửi PUT read-state. Khi đọc lịch sử và nhận read-state chéo thời điểm, frontend đối chiếu các tin văn bản mới để giữ đúng số unread.
-
-## Phần còn lại
-
-- Kiểm chứng backend thật: cấu hình `VITE_API_MODE=live`, `VITE_API_BASE_URL` bằng origin gateway và `VITE_WS_URL` nếu dùng origin riêng, rồi chạy luồng hai tài khoản và kiểm tra dữ liệu sau tải lại. E2E native WebSocket hiện dùng harness để kiểm tra giao thức frontend.
-- Mở rộng: nhóm và thành viên, tìm nội dung tin, upload/download/phát tệp và audio, TTS, đăng nhập Google nếu được bật. TTS chưa được triển khai; OpenAPI hiện không định nghĩa operation REST riêng cho TTS.
-
-Các luồng frontend của MVP chat đã có; kết quả trên mock/harness chưa xác nhận dịch vụ Chat/Social thật đáp ứng đầy đủ quyền, persistence, concurrency và trao đổi giữa hai tài khoản.
+- **Kiểm chứng giao thức (harness Playwright)**: `npm --prefix webchat/web run test:e2e` chạy [chat.live.spec.ts](../webchat/web/e2e/chat.live.spec.ts) trên Vite live mode để kiểm tra frame `session.authenticate`, `conversation.subscribe`, chống trùng ACK/push, `client_message_id` replay, và kịch bản Issue #24 (cưỡng bức đóng socket khi peer gửi 5 tin liên tiếp, phát trùng `message.created` trong lúc subscribe, xác minh backfill + buffer merge đủ 5 tin theo `seq` không trùng).
+- **Kiểm chứng backend thật (2 người dùng, không mock)**: đặt `WEBCHAT_LIVE_GATEWAY_URL=http://127.0.0.1:8080` và chạy `npm --prefix webchat/web run test:e2e:live` ([full-live.spec.ts](../webchat/web/e2e/full-live.spec.ts)) để kiểm chứng đăng ký, đăng nhập, kết bạn, mở hội thoại, chat realtime, phân trang `before_seq`, đánh dấu đã đọc và kịch bản Issue #24 cưỡng bức ngắt WebSocket của User A trong khi User B gửi 5 tin liên tiếp trên Chat Service + PostgreSQL thật.
+- **Mở rộng còn lại**: nhóm và thành viên, tìm nội dung tin, upload/download/phát tệp và audio, TTS, đăng nhập Google nếu được bật. TTS chưa được triển khai; OpenAPI hiện không định nghĩa operation REST riêng cho TTS.

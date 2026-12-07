@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, apiBaseUrl, ApiError, setUnauthorizedHandler } from './api'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.resetModules()
+})
 
 describe('API contract', () => {
+  it('defaults apiBaseUrl to the live gateway origin http://127.0.0.1:8080', () => {
+    expect(apiBaseUrl).toBe('http://127.0.0.1:8080')
+  })
+
+  it('preserves an explicit empty VITE_API_BASE_URL for same-origin builds', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', '')
+    vi.resetModules()
+    const { apiBaseUrl: sameOriginBaseUrl } = await import('./api')
+    expect(sameOriginBaseUrl).toBe('')
+  })
+
   it('sends the unchanged password as JSON and never authorizes the login request', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       access_token: 'opaque-token', token_type: 'Bearer', expires_in: 3600,
@@ -15,6 +30,7 @@ describe('API contract', () => {
       method: 'POST', body: JSON.stringify({ username: 'long', password: '  password  ' }),
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     }))
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
   })
 
   it('fetches the current user with the bearer token and caller cancellation signal', async () => {
@@ -35,6 +51,23 @@ describe('API contract', () => {
     await expect(api.register({ username: 'long', password: 'example123' })).rejects.toMatchObject({
       code: 'USERNAME_TAKEN', status: 409, message: 'Tên đăng nhập đã được sử dụng. Hãy chọn tên khác.',
       requestId: 'request-42', fields: [{ field: 'username', reason: 'taken' }],
+    })
+  })
+
+  it.each([
+    ['RATE_LIMITED', 429, 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít giây.'],
+    ['INTERNAL_ERROR', 500, 'Máy chủ gặp sự cố tạm thời. Vui lòng thử lại.'],
+    ['NOT_FOUND', 404, 'Không tìm thấy tài nguyên yêu cầu.'],
+    ['UPLOAD_TOO_LARGE', 413, 'Tệp tải lên vượt quá dung lượng cho phép.'],
+    ['CLIENT_MESSAGE_ID_CONFLICT', 409, 'Mã tin nhắn đã được dùng cho nội dung khác.'],
+    ['IDEMPOTENCY_CONFLICT', 409, 'Yêu cầu lặp lại không khớp dữ liệu ban đầu.'],
+    ['INVALID_RANGE', 400, 'Phạm vi truy vấn tin nhắn không hợp lệ.'],
+  ] as const)('maps live error code %s (HTTP %s) to a Vietnamese message', async (code, status, expectedMessage) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      request_id: 'req-live', error: { code, message: 'Raw backend message' },
+    }), { status })))
+    await expect(api.getMe('token')).rejects.toMatchObject({
+      code, status, requestId: 'req-live', message: expectedMessage,
     })
   })
 
@@ -72,7 +105,7 @@ describe('API contract', () => {
     await expect(api.getMe('token')).rejects.toBe(abort)
   })
 
-  it('provides a useful error when Prism or the backend is offline', async () => {
+  it('provides a useful error when the backend is offline', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
     await expect(api.getMe('token')).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 })
   })
@@ -88,5 +121,6 @@ describe('API contract', () => {
     vi.stubGlobal('fetch', fetch)
     await api.listMessages('token', 'conversation /1', { after_seq: 0, through_seq: 12, limit: 30 })
     expect(fetch.mock.calls[0][0]).toBe(`${apiBaseUrl}/api/v1/conversations/conversation%20%2F1/messages?after_seq=0&through_seq=12&limit=30`)
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
   })
 })

@@ -793,7 +793,9 @@ svg {
 .chat-app {
   display:grid;
   grid-template-columns:78px 334px minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
   height:100dvh;
+  max-height:100dvh;
   overflow:hidden;
   background:white
 }
@@ -802,6 +804,9 @@ svg {
   display:flex;
   flex-direction:column;
   align-items:center;
+  min-height:0;
+  height:100%;
+  overflow:hidden;
   border-right:1px solid #e3eaf2;
   background:#f4f7fb;
   padding:24px 0 17px
@@ -823,6 +828,7 @@ svg {
 }
 
 .rail-button {
+  position:relative;
   display:flex;
   flex-direction:column;
   align-items:center;
@@ -834,6 +840,25 @@ svg {
   color:#7f91a4;
   border-radius:13px;
   font-size:.7rem
+}
+
+.nav-badge {
+  position:absolute;
+  top:4px;
+  right:4px;
+  min-width:18px;
+  height:18px;
+  padding:0 5px;
+  border-radius:999px;
+  background:#e5484d;
+  color:#fff;
+  font-size:.68rem;
+  font-weight:700;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  line-height:1;
+  box-shadow:0 0 0 2px #f4f7fb
 }
 
 .rail-button:hover {
@@ -862,6 +887,9 @@ svg {
   display:flex;
   flex-direction:column;
   min-width:0;
+  min-height:0;
+  height:100%;
+  overflow:hidden;
   border-right:1px solid #e5eaf0;
   background:white;
   z-index:1
@@ -1036,6 +1064,26 @@ svg {
   color:#7199b9
 }
 
+.conversation-item.has-unread .conversation-copy>span {
+  color:#2b4c6b;
+  font-weight:550
+}
+
+.conversation-unread-badge {
+  min-width:21px;
+  height:21px;
+  padding:0 6px;
+  border-radius:999px;
+  background:var(--blue);
+  color:#fff;
+  font-size:.72rem;
+  font-weight:650;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0
+}
+
 .sidebar-empty {
   padding:45px 13px;
   text-align:center;
@@ -1128,6 +1176,9 @@ svg {
 .chat-panel {
   position:relative;
   min-width:0;
+  min-height:0;
+  height:100%;
+  overflow:hidden;
   display:flex;
   flex-direction:column;
   background:#edf3f8;
@@ -1182,12 +1233,32 @@ svg {
 }
 
 .message-area {
-  overflow:auto;
+  overflow-y:auto;
+  overflow-x:hidden;
   flex:1;
   min-height:0;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
   padding:0 clamp(22px,5vw,90px) 27px;
   scrollbar-width:thin;
   scrollbar-color:#b7cad9 transparent
+}
+
+.message-area::-webkit-scrollbar {
+  width:8px
+}
+
+.message-area::-webkit-scrollbar-track {
+  background:transparent
+}
+
+.message-area::-webkit-scrollbar-thumb {
+  background:#bfd0df;
+  border-radius:999px
+}
+
+.message-area::-webkit-scrollbar-thumb:hover {
+  background:#96b1c8
 }
 
 .conversation-intro {
@@ -1767,14 +1838,21 @@ svg {
     font-size:.875rem
   }
   .chat-mobile-open {
-    display:block
+    display:flex;
+    flex-direction:column;
+    height:100dvh;
+    max-height:100dvh;
+    overflow:hidden
   }
   .chat-mobile-open .nav-rail,.chat-mobile-open .chat-sidebar {
     display:none
   }
   .chat-mobile-open .chat-panel {
     display:flex;
-    height:100dvh
+    flex:1;
+    min-height:0;
+    height:100%;
+    overflow:hidden
   }
   .mobile-back {
     display:flex;

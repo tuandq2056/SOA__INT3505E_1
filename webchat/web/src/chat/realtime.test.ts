@@ -4,6 +4,7 @@ import { ChatConnection, type ChatConnectionOptions, type ChatSocket } from './r
 
 const conversationId = 'c1000000-0000-4000-8000-000000000001'
 const userId = 'a1000000-0000-4000-8000-000000000001'
+const peerId = 'a1000000-0000-4000-8000-000000000002'
 const connections: ChatConnection[] = []
 
 class TestSocket implements ChatSocket {
@@ -23,10 +24,10 @@ class TestSocket implements ChatSocket {
   last(type: string) { return this.sent.filter(frame => frame.type === type).at(-1)! }
 }
 
-function message(seq: number, clientId = `client-${seq}`, text = `text ${seq}`): Message {
+function message(seq: number, clientId = `client-${seq}`, text = `text ${seq}`, senderId = userId): Message {
   return {
     id: `message-${seq}`, conversation_id: conversationId, seq,
-    sender: { id: userId, username: 'long' }, created_at: '2026-12-01T09:00:00Z',
+    sender: { id: senderId, username: senderId === userId ? 'long' : 'lam' }, created_at: '2026-12-01T09:00:00Z',
     client_message_id: clientId, content: { type: 'text', text },
   }
 }
@@ -41,13 +42,13 @@ function harness(overrides: Partial<ChatConnectionOptions> = {}) {
   const sockets: TestSocket[] = []
   const socketFactory = vi.fn((_url: string) => { const socket = new TestSocket(); sockets.push(socket); return socket })
   const fetchMessages = vi.fn(async (): Promise<MessagePage> => ({ items: [], has_more: false }))
-  const onMessage = vi.fn(), onState = vi.fn(), onPending = vi.fn(), onError = vi.fn(), onUnauthorized = vi.fn()
+  const onMessage = vi.fn(), onMessages = vi.fn(), onState = vi.fn(), onPending = vi.fn(), onError = vi.fn(), onUnauthorized = vi.fn()
   const connection = new ChatConnection({
     accessToken: 'secret-access-token', userId, url: 'ws://localhost:8080/ws/v1/chat',
-    fetchMessages, socketFactory, onMessage, onState, onPending, onError, onUnauthorized, ...overrides,
+    fetchMessages, socketFactory, onMessage, onMessages, onState, onPending, onError, onUnauthorized, ...overrides,
   })
   connections.push(connection)
-  return { connection, sockets, socketFactory, fetchMessages, onMessage, onState, onPending, onError, onUnauthorized }
+  return { connection, sockets, socketFactory, fetchMessages, onMessage, onMessages, onState, onPending, onError, onUnauthorized }
 }
 
 function authenticate(socket: TestSocket, canonicalUserId = userId) {
@@ -338,5 +339,62 @@ describe('AsyncAPI chat protocol', () => {
     expect(() => h.connection.send(conversationId, '😀'.repeat(4001))).toThrow()
     h.connection.send(conversationId, '😀'.repeat(4000))
     expect(socket.last('message.send').content).toEqual({ type: 'text', text: '😀'.repeat(4000) })
+  })
+
+  it('buffers message.created from conversation.subscribe through paginated REST backfill and delivers one sorted deduplicated batch', async () => {
+    const page1 = deferred<MessagePage>()
+    const page2 = deferred<MessagePage>()
+    const h = harness(), old = start(h, 10, 10)
+    old.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    const socket = h.sockets[1]
+    h.fetchMessages.mockReturnValueOnce(page1.promise).mockReturnValueOnce(page2.promise)
+    authenticate(socket)
+    expect(socket.last('conversation.subscribe')).toMatchObject({ type: 'conversation.subscribe', conversation_id: conversationId })
+    const peerMsg = (seq: number) => message(seq, `peer-${seq}`, `peer text ${seq}`, peerId)
+    socket.server({ type: 'message.created', message: peerMsg(14) })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    expect(h.onMessage).not.toHaveBeenCalled()
+    subscribe(socket, 14)
+    expect(h.fetchMessages.mock.calls[0][1]).toMatchObject({ after_seq: 10, through_seq: 14, limit: 100 })
+    page1.resolve({ items: [peerMsg(12), peerMsg(11)], has_more: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages.mock.calls[1][1]).toMatchObject({ after_seq: 12, through_seq: 14, limit: 100 })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    socket.server({ type: 'message.created', message: peerMsg(15) })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    page2.resolve({ items: [peerMsg(13), peerMsg(14)], has_more: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.seq)).toEqual([11, 12, 13, 14, 15])
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.id)).toEqual(['message-11', 'message-12', 'message-13', 'message-14', 'message-15'])
+    expect(h.onMessage.mock.calls.map(([item]) => item.seq)).toEqual([11, 12, 13, 14, 15])
+    expect(h.onError).not.toHaveBeenCalled()
+    expect(h.onState.mock.lastCall?.[0]).toMatchObject({ status: 'connected', latestSeq: 15 })
+    socket.server({ type: 'message.created', message: peerMsg(14) })
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('completes backfill cleanly on sparse sequence gaps when has_more is false and advances lastSeenSeq to snapshot', async () => {
+    const h = harness()
+    h.fetchMessages.mockResolvedValueOnce({ items: [message(3)], has_more: false })
+    const socket = start(h, 5, 0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.seq)).toEqual([3])
+    expect(h.onError).not.toHaveBeenCalled()
+    expect(h.onState.mock.lastCall?.[0]).toMatchObject({ status: 'connected', latestSeq: 5 })
+    socket.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    const reconnectSocket = h.sockets[1]
+    h.fetchMessages.mockResolvedValueOnce({ items: [message(6)], has_more: false })
+    authenticate(reconnectSocket)
+    subscribe(reconnectSocket, 6)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages).toHaveBeenCalledTimes(2)
+    expect(h.fetchMessages.mock.calls[1][1]).toMatchObject({ after_seq: 5, through_seq: 6, limit: 100 })
+    expect(h.onMessages).toHaveBeenCalledTimes(2)
+    expect(h.onMessages.mock.calls[1][0].map((item: Message) => item.seq)).toEqual([6])
   })
 })

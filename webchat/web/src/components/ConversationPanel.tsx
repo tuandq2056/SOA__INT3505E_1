@@ -35,11 +35,12 @@ export function ConversationPanel({ conversation, user, onBack }: {
   const {
     messages, historyLoading, historyError, hasMore, paging, loadOlder, reloadHistory,
     connection, pending, sendText, retryMessage, reconnect,
-    readState, readLoading, readError, markRead, markingRead,
-    summary, summaryLoading, summaryError, summarizeUnread, isMock,
+    readState, readLoading, readError,
+    summary, summaryLoading, summaryError, summarizeUnread,
   } = useConversationChat(conversation);
   const [draft, setDraft] = useState('');
   const [draftError, setDraftError] = useState('');
+  const [summaryDismissed, setSummaryDismissed] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const summaryCard = useRef<HTMLElement>(null);
@@ -50,17 +51,19 @@ export function ConversationPanel({ conversation, user, onBack }: {
   const olderScroll = useRef<{ height: number; top: number } | null>(null);
   const name = conversation.type === 'direct' ? conversation.peer.username : conversation.name;
   const draftLength = [...draft].length;
-  const latestLoaded = messages.reduce((latest, message) => Math.max(latest, message.seq), 0);
-  const readableThrough = Math.min(latestLoaded, readState?.latest_seq ?? 0);
-  const canMarkRead = !!readState && readState.unread_text_count > 0 && readableThrough > readState.last_read_seq;
-  const canSummarize = !!readState && readState.unread_text_count > 0;
+  const unreadCount = readState?.unread_text_count ?? 0;
+  const canSummarize = unreadCount > 0;
   const connectionBusy = ['connecting', 'authenticating', 'syncing', 'reconnecting'].includes(connection.status);
   const canReconnect = ['offline', 'error', 'reconnecting'].includes(connection.status);
 
   useEffect(() => {
-    setDraft(''); setDraftError('');
+    setDraft(''); setDraftError(''); setSummaryDismissed(false);
     firstScroll.current = true; nearBottom.current = true; forceScroll.current = false; olderScroll.current = null;
   }, [conversation.id]);
+
+  useEffect(() => {
+    setSummaryDismissed(false);
+  }, [summary]);
 
   useEffect(() => {
     if (historyLoading || !area.current) return;
@@ -77,10 +80,10 @@ export function ConversationPanel({ conversation, user, onBack }: {
   }, [messages, pending, historyLoading, paging]);
 
   useEffect(() => {
-    if (summary && summaryCard.current && area.current) {
+    if (summary && !summaryDismissed && summaryCard.current && area.current) {
       area.current.scrollTop += summaryCard.current.getBoundingClientRect().top - area.current.getBoundingClientRect().top - 12;
     }
-  }, [summary]);
+  }, [summary, summaryDismissed]);
 
   function submitDraft(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -111,6 +114,7 @@ export function ConversationPanel({ conversation, user, onBack }: {
   }
 
   function showOlder() {
+    if (paging || historyLoading || !hasMore || olderScroll.current || messages.length === 0) return;
     if (area.current) olderScroll.current = { height: area.current.scrollHeight, top: area.current.scrollTop };
     loadOlder();
   }
@@ -120,6 +124,12 @@ export function ConversationPanel({ conversation, user, onBack }: {
       <button type="button" className="icon-button mobile-back" aria-label="Quay lại danh sách trò chuyện" onClick={onBack}><Icon name="back" /></button>
       <PersonAvatar name={name} />
       <div><h2>{name}</h2><p>{conversation.type === 'direct' ? `@${conversation.peer.username} · Trò chuyện riêng` : `${conversation.member_count} thành viên`}</p></div>
+      {canSummarize && (
+        <button type="button" className="chat-summary-button" aria-label="Tóm tắt tin chưa đọc" disabled={readLoading || summaryLoading} onClick={summarizeUnread}>
+          <Icon name="sparkles" size={16} />
+          <span>{summaryLoading ? 'Đang tóm tắt…' : `Tóm tắt (${unreadCount})`}</span>
+        </button>
+      )}
       <button type="button" className="icon-button chat-refresh" aria-label="Tải lại lịch sử tin nhắn" disabled={historyLoading} onClick={reloadHistory}><Icon name="refresh" className={historyLoading ? 'rotating' : undefined} /></button>
     </header>
 
@@ -128,44 +138,42 @@ export function ConversationPanel({ conversation, user, onBack }: {
       {canReconnect && <button type="button" className="text-button chat-reconnect" onClick={reconnect}>Kết nối lại</button>}
     </div>
     {connection.error && <div className="chat-connection-error" role="alert">{connection.error}</div>}
-    {isMock && <p className="chat-mock-note"><Icon name="info" size={16} /><span>Demo trong tab; Prism không hỗ trợ WebSocket. Tin gửi không lưu sau khi tải lại.</span></p>}
-
-    <div className="chat-reading-tools">
-      <div className="chat-read-info" aria-live="polite">
-        {readLoading ? <span className="chat-read-loading"><span className="spinner" />Đang tải trạng thái đọc…</span>
-          : readState ? <><strong>{readState.unread_text_count > 0 ? `${readState.unread_text_count} tin văn bản chưa đọc` : 'Bạn đã đọc hết tin văn bản mới'}</strong><span>Đã đọc đến tin {readState.last_read_seq}</span></>
-            : <span>Chưa tải được trạng thái đọc</span>}
-      </div>
-      <div className="chat-reading-actions">
-        <button type="button" className="chat-summary-button" aria-label="Tóm tắt tin chưa đọc" disabled={!canSummarize || readLoading || summaryLoading} onClick={summarizeUnread}><Icon name="sparkles" size={17} />{summaryLoading ? 'Đang tóm tắt…' : 'Tóm tắt tin chưa đọc'}</button>
-        <button type="button" className="chat-mark-button" aria-label="Đánh dấu đã đọc" disabled={!canMarkRead || readLoading || markingRead || historyLoading} onClick={markRead}><Icon name="check" size={17} />{markingRead ? 'Đang đánh dấu…' : 'Đánh dấu đã đọc'}</button>
-      </div>
-    </div>
     {readError && <div className="chat-tool-error"><ChatError message={readError} retry={reloadHistory} retryLabel="Tải lại trạng thái đọc" /></div>}
 
     <div ref={area} className="message-area" aria-busy={historyLoading} onScroll={() => {
-      if (area.current) nearBottom.current = area.current.scrollHeight - area.current.scrollTop - area.current.clientHeight < 100;
+      const el = area.current;
+      if (!el) return;
+      nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+      if (!firstScroll.current && !historyLoading && !paging && hasMore && el.scrollTop <= 48) {
+        showOlder();
+      }
     }}>
       <div className="conversation-intro"><span><Icon name="chat" size={21} /></span><p>Nơi những câu chuyện bắt đầu.</p></div>
       {summaryLoading && <div className="chat-summary-loading" role="status"><span className="spinner" />Đang tóm tắt những tin bạn chưa đọc…</div>}
       {summaryError && <ChatError message={summaryError} retry={summarizeUnread} retryLabel="Thử tóm tắt lại" />}
-      {summary && <section ref={summaryCard} className="chat-summary" aria-label="Tóm tắt tin chưa đọc">
-        <header><span><Icon name="sparkles" size={19} />Tóm tắt tin chưa đọc</span><span className="chat-summary-count">{summary.source_count} tin</span></header>
+      {summary && !summaryDismissed && <section ref={summaryCard} className="chat-summary" aria-label="Tóm tắt tin chưa đọc">
+        <header>
+          <span><Icon name="sparkles" size={19} />Tóm tắt tin chưa đọc</span>
+          <div className="chat-summary-header-meta">
+            <span className="chat-summary-count">{summary.source_count} tin</span>
+            <button type="button" className="icon-button chat-summary-close" aria-label="Đóng bản tóm tắt" onClick={() => setSummaryDismissed(true)}><Icon name="close" size={16} /></button>
+          </div>
+        </header>
         {summary.status === 'ready' && summary.summary ? <>
           <p className="chat-summary-text">{summary.summary}</p>
           <div className="chat-summary-source">Dựa trên {summary.source_count} tin{summary.source_from_seq !== null && summary.source_to_seq !== null ? `, từ tin ${summary.source_from_seq} đến tin ${summary.source_to_seq}` : ''}. Phạm vi đến tin {summary.snapshot_seq} tại thời điểm tóm tắt.</div>
           {summary.omitted_count > 0 && <p className="chat-summary-omitted">{summary.omitted_count} tin cũ hơn chưa được đưa vào bản tóm tắt này.</p>}
-          <p className="chat-summary-read-note">Tóm tắt giữ nguyên mốc đọc của bạn.</p>
         </> : <p className="chat-summary-empty">Không có tin văn bản chưa đọc để tóm tắt.</p>}
       </section>}
 
       {historyLoading && <div className="history-status" role="status"><span className="spinner" />Đang tải tin nhắn…</div>}
       {historyError && <ChatError message={historyError} retry={reloadHistory} />}
-      {!historyLoading && hasMore && <button type="button" className="history-load" disabled={paging} onClick={showOlder}>{paging ? 'Đang tải…' : 'Xem tin nhắn trước đó'}</button>}
+      {!historyLoading && hasMore && <button type="button" className="history-load" disabled={paging} onClick={showOlder}>{paging ? 'Đang tải tin cũ…' : 'Xem tin nhắn trước đó'}</button>}
       {!historyLoading && !historyError && messages.length === 0 && pending.length === 0 && <div className="empty-conversation"><Icon name="smile" size={45} /><h3>Chưa có tin nhắn nào</h3><p>Một lời chào có thể bắt đầu một câu chuyện.</p></div>}
       <div className="message-list" role="list" aria-label="Lịch sử tin nhắn">
         {!historyLoading && messages.map((message, index) => {
           const own = message.sender.id === user.id;
+          const isLatestMessage = index === messages.length - 1 && pending.length === 0;
           const date = new Date(message.created_at);
           const validDate = !Number.isNaN(date.getTime());
           const day = validDate ? date.toLocaleDateString('vi-VN', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
@@ -180,6 +188,12 @@ export function ConversationPanel({ conversation, user, onBack }: {
                 <div className="message-meta"><span>{own ? 'Bạn' : message.sender.username}</span>{validDate && <time dateTime={message.created_at}>{date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time>}</div>
               </div>
             </div>
+            {isLatestMessage && (
+              <div className={`message-receipt ${own ? 'message-receipt-own' : 'message-receipt-received'}`} data-testid="message-receipt">
+                <Icon name="check" size={13} />
+                <span>Đã nhận</span>
+              </div>
+            )}
           </div>;
         })}
       </div>

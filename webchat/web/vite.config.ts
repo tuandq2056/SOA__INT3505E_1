@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => ({
-  // Keep unit tests deterministic even when a developer .env enables VITE_API_MODE=live.
+  // Keep unit tests deterministic regardless of local .env overrides.
   ...(mode === 'test' ? { envDir: '.vitest-no-env' } : {}),
   plugins: [react()],
   server: { port: 5173, strictPort: true },

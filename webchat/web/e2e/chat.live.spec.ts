@@ -14,6 +14,7 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
   let closed = 0;
   const frames: Array<Record<string, unknown>> = [];
   const readUpdates: number[] = [];
+  const queuedSubscribePushes: Message[] = [];
   const message = (seq: number, text: string, sender = long, clientId = randomUUID()): Message => ({
     id: randomUUID(), conversation_id: conversationId, seq, sender,
     created_at: new Date().toISOString(), client_message_id: clientId, content: { type: 'text', text },
@@ -23,6 +24,28 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
   let resolveRead!: () => void;
   const initialReadDone = new Promise<void>(resolve => { resolveRead = resolve; });
   const unread = () => messages.filter(item => item.seq > lastRead && item.sender.id !== long.id);
+  await page.route('**/api/v1/auth/login', route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers().prefer).toBeUndefined();
+    return route.fulfill({
+      json: { access_token: 'live-token', token_type: 'Bearer', expires_in: 3600, user: long },
+    });
+  });
+  await page.route('**/api/v1/users/me', route => {
+    expect(route.request().method()).toBe('GET');
+    expect(route.request().headers().prefer).toBeUndefined();
+    expect(route.request().headers().authorization).toBe('Bearer live-token');
+    return route.fulfill({ json: long });
+  });
+  await page.route(/\/api\/v1\/conversations(?:\?.*)?$/, route => {
+    expect(route.request().headers().prefer).toBeUndefined();
+    return route.fulfill({
+      json: {
+        items: [{ id: conversationId, type: 'direct', peer: lam, created_at: '2026-11-26T02:05:00Z' }],
+        next_cursor: null,
+      },
+    });
+  });
   await page.route('**/api/v1/conversations/*/messages?*', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
     const url = new URL(route.request().url());
@@ -78,6 +101,11 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
         route.send(JSON.stringify(denySubscription
           ? { type: 'error', request_id: frame.request_id, code: 'CONVERSATION_NOT_FOUND', message: 'Không có quyền đọc hội thoại này.', retryable: false }
           : { type: 'conversation.subscribed', request_id: frame.request_id, conversation_id: conversationId, latest_seq: latest }));
+        if (!denySubscription && queuedSubscribePushes.length) {
+          for (const pushed of queuedSubscribePushes.splice(0)) {
+            route.send(JSON.stringify({ type: 'message.created', message: pushed }));
+          }
+        }
       } else if (frame.type === 'conversation.unsubscribe') {
         route.send(JSON.stringify({ type: 'conversation.unsubscribed', request_id: frame.request_id, conversation_id: conversationId }));
       } else if (frame.type === 'message.send') {
@@ -104,6 +132,17 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
     },
+    storeIncoming(text: string) {
+      const incoming = message(++latest, text, lam);
+      messages.push(incoming);
+      return incoming;
+    },
+    queuePushOnNextSubscribe(msg: Message) {
+      queuedSubscribePushes.push(msg);
+    },
+    async closeServerSocket(code = 1012, reason = 'forced disconnect') {
+      await socket?.close({ code, reason });
+    },
   };
 }
 
@@ -112,9 +151,15 @@ async function openLiveChat(page: Page, expectedMessages = 3) {
   await page.getByLabel('Tên đăng nhập', { exact: true }).fill('long');
   await page.getByLabel('Mật khẩu', { exact: true }).fill('example123');
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  const convPanel = page.getByTestId('conversation-panel');
+  const lamItem = page.locator('.conversation-item', { hasText: 'lam' });
+  await expect(lamItem).toBeVisible();
+  if (!(await convPanel.isVisible())) {
+    await lamItem.click();
+  }
+  await expect(convPanel).toBeVisible();
   await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible();
   await expect(page.getByTestId('message')).toHaveCount(expectedMessages);
-  await expect(page.getByText(/Prism không hỗ trợ WebSocket/)).toHaveCount(0);
 }
 
 test('native WebSocket authenticates, deduplicates ACK/push and keeps summary separate from read', async ({ page }) => {
@@ -127,15 +172,15 @@ test('native WebSocket authenticates, deduplicates ACK/push and keeps summary se
   await input.press('Enter');
   await expect(page.getByTestId('message')).toHaveCount(4);
   await expect(page.getByTestId('pending-message')).toHaveCount(0);
+  await expect(page.getByTestId('message-receipt')).toContainText('Đã nhận');
+  await expect(page.getByRole('button', { name: 'Đánh dấu đã đọc' })).toHaveCount(0);
   server.receive('Tin vừa nhận từ Lâm');
   await expect(page.getByTestId('message')).toHaveCount(5);
-  await expect(page.getByText('2 tin văn bản chưa đọc', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Tóm tắt tin chưa đọc', exact: true }).click();
+  const summaryBtn = page.getByRole('button', { name: 'Tóm tắt tin chưa đọc', exact: true });
+  await expect(summaryBtn).toContainText('Tóm tắt (');
+  await summaryBtn.click();
   await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toContainText('lam');
   expect(server.readUpdates).toEqual([]);
-  await page.getByRole('button', { name: 'Đánh dấu đã đọc', exact: true }).click();
-  await expect(page.getByText('Đã đọc đến tin 14', { exact: true })).toBeVisible();
-  expect(server.readUpdates).toEqual([14]);
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
   await expect.poll(server.closed).toBeGreaterThan(0);
 });
@@ -156,13 +201,11 @@ test('connection loss reauthenticates and replays the same client message id aft
   expect(server.frames.filter(frame => frame.type === 'session.authenticate')).toHaveLength(2);
 });
 
-test('history newer than an earlier read snapshot updates unread and the markable sequence', async ({ page }) => {
+test('history newer than an earlier read snapshot updates unread and auto-advances read-state to the loaded sequence', async ({ page }) => {
   const server = await backendHarness(page, false, true);
   await openLiveChat(page, 5);
-  await expect(page.getByText('3 tin văn bản chưa đọc', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Đánh dấu đã đọc', exact: true }).click();
-  await expect(page.getByText('Đã đọc đến tin 14', { exact: true })).toBeVisible();
-  expect(server.readUpdates).toEqual([14]);
+  await expect.poll(() => server.readUpdates, { timeout: 5_000 }).toEqual([14]);
+  await expect(page.getByRole('button', { name: 'Tóm tắt tin chưa đọc', exact: true })).toHaveCount(0);
 });
 
 test('a rejected subscription keeps the draft and never creates an indefinitely sending message', async ({ page }) => {
@@ -179,4 +222,34 @@ test('a rejected subscription keeps the draft and never creates an indefinitely 
   await expect(page.getByTestId('pending-message')).toHaveCount(0);
   expect(server.frames.filter(frame => frame.type === 'message.send')).toHaveLength(0);
   await expect(page.getByText('Chưa thể gửi tin lúc này. Nội dung được giữ lại để bạn thử lại.', { exact: true })).toBeVisible();
+});
+
+test('forced WebSocket disconnect while peer sends 5 consecutive messages backfills, merges buffered push frames and avoids duplicates', async ({ page }) => {
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  await server.closeServerSocket();
+  const missed = [
+    server.storeIncoming('Tin bù 1'),
+    server.storeIncoming('Tin bù 2'),
+    server.storeIncoming('Tin bù 3'),
+    server.storeIncoming('Tin bù 4'),
+    server.storeIncoming('Tin bù 5'),
+  ];
+  server.queuePushOnNextSubscribe(missed[4]);
+
+  await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('message')).toHaveCount(8);
+  const renderedTexts = await page.locator('[data-testid="message"] .message-bubble > p').allTextContents();
+  expect(renderedTexts).toEqual([
+    'Chào bạn',
+    'Tin chưa đọc',
+    'Hẹn gặp bạn',
+    'Tin bù 1',
+    'Tin bù 2',
+    'Tin bù 3',
+    'Tin bù 4',
+    'Tin bù 5',
+  ]);
+  expect(server.socketCount()).toBeGreaterThanOrEqual(2);
 });

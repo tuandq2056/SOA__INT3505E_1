@@ -121,6 +121,13 @@ const messages: Record<string, string> = {
   CHAT_UNAVAILABLE: 'Dịch vụ tin nhắn đang bận. Vui lòng thử lại.',
   READ_AHEAD: 'Mốc đọc vượt quá tin nhắn mới nhất. Vui lòng tải lại cuộc trò chuyện.',
   SUMMARY_UNAVAILABLE: 'Chưa thể tóm tắt tin chưa đọc. Vui lòng thử lại sau.',
+  RATE_LIMITED: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít giây.',
+  INTERNAL_ERROR: 'Máy chủ gặp sự cố tạm thời. Vui lòng thử lại.',
+  NOT_FOUND: 'Không tìm thấy tài nguyên yêu cầu.',
+  UPLOAD_TOO_LARGE: 'Tệp tải lên vượt quá dung lượng cho phép.',
+  CLIENT_MESSAGE_ID_CONFLICT: 'Mã tin nhắn đã được dùng cho nội dung khác.',
+  IDEMPOTENCY_CONFLICT: 'Yêu cầu lặp lại không khớp dữ liệu ban đầu.',
+  INVALID_RANGE: 'Phạm vi truy vấn tin nhắn không hợp lệ.',
   NETWORK_ERROR: 'Không kết nối được máy chủ. Kiểm tra kết nối và máy chủ API rồi thử lại.',
   INVALID_RESPONSE: 'Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.',
 }
@@ -153,18 +160,7 @@ export function isAbortError(error: unknown): boolean {
 }
 
 /** Environment value is the server origin, without /api/v1. An empty value uses the same origin. */
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4010').trim().replace(/\/+$/, '')
-export const apiMode: 'mock' | 'live' = import.meta.env.VITE_API_MODE === 'live' ? 'live' : 'mock'
-
-// Prism selects static contract examples; these headers never reach a live API.
-const directMockExamples: Record<string, string> = {
-  'a1000000-0000-4000-8000-000000000002': 'longOpens',
-  'a1000000-0000-4000-8000-000000000003': 'longOpensNghia',
-  'a1000000-0000-4000-8000-000000000004': 'longOpensTuan',
-  'a1000000-0000-4000-8000-000000000005': 'longOpensMinh',
-}
-const lookupMockUsernames = new Set(['long', 'lam', 'nghia', 'tuan', 'minh'])
-const historyMockConversationId = 'c1000000-0000-4000-8000-000000000001'
+export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8080').trim().replace(/\/+$/, '')
 
 type UnauthorizedHandler = (accessToken: string) => void
 let onUnauthorized: UnauthorizedHandler | undefined
@@ -182,14 +178,9 @@ interface RequestOptions {
   body?: unknown
   accessToken?: string
   signal?: AbortSignal
-  preferExample?: string
-  preferCode?: number
 }
 
-async function request<T>(path: string, { method = 'GET', body, accessToken, signal, preferExample, preferCode }: RequestOptions = {}): Promise<T> {
-  const preference = apiMode === 'mock'
-    ? [preferCode === undefined ? '' : `code=${preferCode}`, preferExample ? `example=${preferExample}` : ''].filter(Boolean).join(', ')
-    : ''
+async function request<T>(path: string, { method = 'GET', body, accessToken, signal }: RequestOptions = {}): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
@@ -198,7 +189,6 @@ async function request<T>(path: string, { method = 'GET', body, accessToken, sig
         Accept: 'application/json',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        ...(preference ? { Prefer: preference } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
@@ -295,11 +285,7 @@ export const api = {
   },
 
   async getUserByUsername(accessToken: string, username: string, signal?: AbortSignal): Promise<PublicUser> {
-    const normalizedUsername = username.toLowerCase()
-    const preferExample = lookupMockUsernames.has(normalizedUsername) ? normalizedUsername : undefined
-    return validateUser(await request<PublicUser>(`/users/by-username/${encodeURIComponent(username)}`, {
-      accessToken, signal, preferExample, preferCode: preferExample ? undefined : 404,
-    }))
+    return validateUser(await request<PublicUser>(`/users/by-username/${encodeURIComponent(username)}`, { accessToken, signal }))
   },
 
   listFriends(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<PublicUser>> {
@@ -307,10 +293,7 @@ export const api = {
   },
 
   listFriendRequests(accessToken: string, { signal, ...query }: FriendRequestOptions): Promise<Page<FriendRequest>> {
-    const preferExample = query.status && query.status !== 'pending'
-      ? 'emptyRequests'
-      : query.direction === 'incoming' ? 'incomingPending' : 'outgoingPending'
-    return request(`/friend-requests${queryString(query)}`, { accessToken, signal, preferExample })
+    return request(`/friend-requests${queryString(query)}`, { accessToken, signal })
   },
 
   createFriendRequest(accessToken: string, recipientId: string, signal?: AbortSignal): Promise<FriendRequest> {
@@ -318,10 +301,7 @@ export const api = {
   },
 
   decideFriendRequest(accessToken: string, requestId: string, status: FriendRequestDecision, signal?: AbortSignal): Promise<FriendRequest> {
-    const preferExample = status === 'cancelled'
-      ? requestId === 'f1000000-0000-4000-8000-000000000001' ? 'cancelledLam' : 'cancelledOutgoing'
-      : status === 'declined' ? 'declinedIncoming' : 'acceptedIncoming'
-    return request(`/friend-requests/${encodeURIComponent(requestId)}`, { method: 'PATCH', body: { status }, accessToken, signal, preferExample })
+    return request(`/friend-requests/${encodeURIComponent(requestId)}`, { method: 'PATCH', body: { status }, accessToken, signal })
   },
 
   deleteFriend(accessToken: string, friendId: string, signal?: AbortSignal): Promise<void> {
@@ -329,9 +309,7 @@ export const api = {
   },
 
   putDirectConversation(accessToken: string, friendId: string, signal?: AbortSignal): Promise<DirectConversation> {
-    return request(`/conversations/direct/${encodeURIComponent(friendId)}`, {
-      method: 'PUT', accessToken, signal, preferExample: directMockExamples[friendId],
-    })
+    return request(`/conversations/direct/${encodeURIComponent(friendId)}`, { method: 'PUT', accessToken, signal })
   },
 
   listConversations(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<Conversation>> {
@@ -339,33 +317,20 @@ export const api = {
   },
 
   listMessages(accessToken: string, conversationId: string, { signal, ...query }: HistoryOptions = {}): Promise<MessagePage> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, {
-      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'identityDemo' : 'emptyHistory',
-    })
+    return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, { accessToken, signal })
   },
 
   getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
-      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'longUnread' : 'emptyReadState',
-    })
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, { accessToken, signal })
   },
 
   putReadState(accessToken: string, conversationId: string, throughSeq: number, signal?: AbortSignal): Promise<ReadState> {
-    const canonicalHistory = conversationId === historyMockConversationId
-    const readAhead = throughSeq > (canonicalHistory ? 12 : 0)
-    const preferExample = readAhead ? 'readAhead' : canonicalHistory
-      ? throughSeq === 12 ? 'longCaughtUp' : throughSeq === 11 ? 'longReadThrough11' : 'longUnread'
-      : 'emptyReadState'
     return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
       method: 'PUT', body: { through_seq: throughSeq }, accessToken, signal,
-      preferExample, preferCode: readAhead ? 422 : undefined,
     })
   },
 
   createUnreadSummary(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<UnreadSummary> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, {
-      method: 'POST', accessToken, signal,
-      preferExample: conversationId === historyMockConversationId ? 'longReady' : 'empty',
-    })
+    return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, { method: 'POST', accessToken, signal })
   },
 }
