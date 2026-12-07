@@ -2,20 +2,7 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, make_friends, new_person
-
-
-def create_group(creator, name, members):
-    member_ids = []
-    for member in members:
-        member_ids.append(member.id)
-
-    headers = {
-        "Authorization": creator.headers["Authorization"],
-        "Idempotency-Key": str(uuid.uuid4()),
-    }
-    body = {"name": name, "member_ids": member_ids}
-    return httpx.post(API + "/conversations/groups", json=body, headers=headers)
+from tests.helpers import API, check_error, create_group, make_friends, new_person
 
 
 def list_conversation_ids(person):
