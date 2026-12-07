@@ -34,8 +34,8 @@ from app.schemas import CredentialsSchema, RevokeRequestSchema
 
 pytest.importorskip("schemathesis")
 
-OPENAPI_PATH = Path(__file__).resolve().parents[2] / "contracts" / "openapi.yaml"
-SCHEMATHESIS_CFG = Path(__file__).resolve().parents[2] / "apitest" / "schemathesis.toml"
+OPENAPI_PATH = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
+SCHEMATHESIS_CFG = Path(__file__).resolve().parents[3] / "apitest" / "schemathesis.toml"
 
 
 def _find_schemathesis_cli() -> str:

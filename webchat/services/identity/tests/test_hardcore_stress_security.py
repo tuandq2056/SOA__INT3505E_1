@@ -36,7 +36,7 @@ from app.domain.security import sign_jwt
 from app.main import create_app
 from app.models import IdentityOutboxModel, RefreshTokenModel, UserModel
 
-OPENAPI_PATH = Path(__file__).resolve().parents[2] / "contracts" / "openapi.yaml"
+OPENAPI_PATH = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
 
 
 def _make_settings(tmp_path: Path, **overrides) -> Settings:
