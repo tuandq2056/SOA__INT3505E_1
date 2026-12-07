@@ -312,7 +312,7 @@ async def list_conversations(
         try:
             after_time = datetime.fromisoformat(values[0])
             after_id = UUID(values[1])
-        except (ValueError, TypeError):
+        except ValueError:
             raise invalid_cursor()
 
     rows = await store.list_conversations(caller.id, limit + 1, after_time, after_id)
@@ -321,10 +321,15 @@ async def list_conversations(
     if has_next_page:
         rows = rows[:limit]
 
-    from .postgres import conversation_to_json
+    items = []
+    for row in rows:
+        items.append(conversation_to_json(row))
 
-    items = [conversation_to_json(row) for row in rows]
-    next_cursor = encode_cursor([rows[-1]["created_at"], rows[-1]["id"]]) if has_next_page else None
+    next_cursor = None
+    if has_next_page:
+        last_row = rows[-1]
+        next_cursor = encode_cursor([last_row["created_at"], last_row["id"]])
+
     return {"items": items, "next_cursor": next_cursor}
 
 
@@ -334,9 +339,8 @@ async def get_conversation(
     conversation_id: UUID,
     caller: User = Depends(current_user),
 ):
-    from .postgres import conversation_to_json
-
     store = request.app.state.store
+
     row = await store.get_conversation(store.pool, conversation_id, caller.id)
     if row is None:
         raise conversation_not_found()
@@ -352,7 +356,9 @@ async def list_conversation_members(
     caller: User = Depends(current_user),
 ):
     store = request.app.state.store
-    if await store.get_type_if_member(conversation_id, caller.id) is None:
+
+    conversation_type = await store.get_type_if_member(conversation_id, caller.id)
+    if conversation_type is None:
         raise conversation_not_found()
 
     after_name = None
@@ -371,6 +377,13 @@ async def list_conversation_members(
     if has_next_page:
         rows = rows[:limit]
 
-    items = [{"id": str(row["id"]), "username": row["username"]} for row in rows]
-    next_cursor = encode_cursor([rows[-1]["username"], rows[-1]["id"]]) if has_next_page else None
+    items = []
+    for row in rows:
+        items.append({"id": str(row["id"]), "username": row["username"]})
+
+    next_cursor = None
+    if has_next_page:
+        last_row = rows[-1]
+        next_cursor = encode_cursor([last_row["username"], last_row["id"]])
+
     return {"items": items, "next_cursor": next_cursor}
