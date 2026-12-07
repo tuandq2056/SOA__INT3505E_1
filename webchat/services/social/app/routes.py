@@ -14,6 +14,7 @@ from .domain import (
     conversation_not_found,
     decode_cursor,
     encode_cursor,
+    group_request_hash,
     invalid_cursor,
     unavailable,
 )
@@ -268,17 +269,31 @@ async def create_group_conversation(
     if caller.id in member_ids:
         raise SocialError("INVALID_MEMBERS", 422, "Người tạo tự vào nhóm, không cần thêm chính mình.")
 
+    request_hash = group_request_hash(name, member_ids)
+
     async with store.pool.acquire() as db:
         async with db.transaction():
+            await store.delete_expired_key(db, caller.id, idempotency_key)
+
+            # Giữ chỗ key trước; request cùng key gửi cùng lúc sẽ phải chờ ở đây.
+            is_new_key = await store.claim_idempotency_key(db, caller.id, idempotency_key, request_hash)
+            if not is_new_key:
+                saved = await store.get_idempotency_key(db, caller.id, idempotency_key)
+                if saved["request_hash"] != request_hash:
+                    raise SocialError("IDEMPOTENCY_CONFLICT", 409, "Key này đã dùng cho một yêu cầu tạo nhóm khác.")
+                return JSONResponse(saved["response"], status_code=200)
+
             # Khóa các dòng bạn bè để không ai hủy kết bạn giữa chừng.
             friend_count = await store.lock_friends_among(db, caller.id, member_ids)
             if friend_count != len(member_ids):
                 raise SocialError("FRIENDSHIP_REQUIRED", 403, "Chỉ được thêm bạn bè vào nhóm.")
 
             conversation_id = await store.create_group_conversation(db, caller.id, name, member_ids)
+            row = await store.get_conversation(db, conversation_id, caller.id)
+            group = conversation_to_json(row)
+            await store.save_idempotency_response(db, caller.id, idempotency_key, group)
 
-    row = await store.get_conversation(conversation_id, caller.id)
-    return JSONResponse(conversation_to_json(row), status_code=201)
+    return JSONResponse(group, status_code=201)
 
 
 @public.get("/conversations")
@@ -321,7 +336,8 @@ async def get_conversation(
 ):
     from .postgres import conversation_to_json
 
-    row = await request.app.state.store.get_conversation(conversation_id, caller.id)
+    store = request.app.state.store
+    row = await store.get_conversation(store.pool, conversation_id, caller.id)
     if row is None:
         raise conversation_not_found()
     return conversation_to_json(row)

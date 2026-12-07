@@ -78,14 +78,17 @@ def open_direct_chat(person_a, person_b):
     return response.json()["id"]
 
 
-def create_group(creator, name, members):
+def create_group(creator, name, members, idempotency_key=None):
     member_ids = []
     for member in members:
         member_ids.append(member.id)
 
+    if idempotency_key is None:
+        idempotency_key = str(uuid.uuid4())
+
     headers = {
         "Authorization": creator.headers["Authorization"],
-        "Idempotency-Key": str(uuid.uuid4()),
+        "Idempotency-Key": idempotency_key,
     }
     body = {"name": name, "member_ids": member_ids}
     return httpx.post(API + "/conversations/groups", json=body, headers=headers)

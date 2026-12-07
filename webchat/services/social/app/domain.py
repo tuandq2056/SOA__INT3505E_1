@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Literal
@@ -79,6 +80,18 @@ def sort_pair(user_a, user_b):
         return user_a, user_b
     else:
         return user_b, user_a
+
+
+def group_request_hash(name, member_ids):
+    member_texts = []
+    for member_id in member_ids:
+        member_texts.append(str(member_id))
+    # Sắp xếp để đảo thứ tự thành viên vẫn ra cùng một hash.
+    member_texts.sort()
+
+    text = json.dumps([name, member_texts])
+    data = text.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
 
 
 def encode_cursor(values):

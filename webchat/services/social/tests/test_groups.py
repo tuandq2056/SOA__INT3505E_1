@@ -2,7 +2,7 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, create_group, make_friends, new_person
+from tests.helpers import API, check_error, create_group, make_friends, new_person, run_at_same_time
 
 
 def list_conversation_ids(person):
@@ -85,3 +85,54 @@ def test_group_needs_idempotency_key():
     body = {"name": "Nhóm", "member_ids": [str(uuid.uuid4()), str(uuid.uuid4())]}
     response = httpx.post(API + "/conversations/groups", json=body, headers=long.headers)
     check_error(response, 422, "VALIDATION_ERROR")
+
+
+def test_same_key_and_members_in_other_order_returns_the_same_group():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    key = str(uuid.uuid4())
+
+    first = create_group(long, "Nhóm", [lam, nam], key)
+    assert first.status_code == 201
+
+    again = create_group(long, "Nhóm", [nam, lam], key)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert list_conversation_ids(long) == [first.json()["id"]]
+
+
+def test_same_key_with_new_name_is_a_conflict():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    key = str(uuid.uuid4())
+
+    first = create_group(long, "Nhóm", [lam, nam], key)
+    assert first.status_code == 201
+
+    check_error(create_group(long, "Nhóm khác", [lam, nam], key), 409, "IDEMPOTENCY_CONFLICT")
+    assert list_conversation_ids(long) == [first.json()["id"]]
+
+
+def test_same_key_at_the_same_time_creates_one_group():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    key = str(uuid.uuid4())
+
+    def send():
+        return create_group(long, "Nhóm", [lam, nam], key)
+
+    results = run_at_same_time(send, send)
+
+    codes = sorted([results[0].status_code, results[1].status_code])
+    assert codes == [200, 201]
+    assert results[0].json()["id"] == results[1].json()["id"]
+    assert len(list_conversation_ids(long)) == 1

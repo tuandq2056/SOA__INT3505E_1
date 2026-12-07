@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import uuid
 from datetime import timezone
@@ -321,6 +322,47 @@ class Postgres:
         )
         return conversation_id
 
+    async def delete_expired_key(self, db, user_id, key):
+        await db.execute(
+            """
+            DELETE FROM social.idempotency_keys
+            WHERE user_id = $1 AND key = $2 AND created_at < now() - interval '24 hours'
+            """,
+            user_id,
+            key,
+        )
+
+    async def claim_idempotency_key(self, db, user_id, key, request_hash):
+        # response tạm là {}, tạo nhóm xong mới lưu kết quả thật.
+        inserted_key = await db.fetchval(
+            """
+            INSERT INTO social.idempotency_keys (user_id, key, request_hash, response)
+            VALUES ($1, $2, $3, '{}')
+            ON CONFLICT DO NOTHING
+            RETURNING key
+            """,
+            user_id,
+            key,
+            request_hash,
+        )
+        return inserted_key is not None
+
+    async def get_idempotency_key(self, db, user_id, key):
+        row = await db.fetchrow(
+            "SELECT request_hash, response FROM social.idempotency_keys WHERE user_id = $1 AND key = $2",
+            user_id,
+            key,
+        )
+        return {"request_hash": row["request_hash"], "response": json.loads(row["response"])}
+
+    async def save_idempotency_response(self, db, user_id, key, response):
+        await db.execute(
+            "UPDATE social.idempotency_keys SET response = $3 WHERE user_id = $1 AND key = $2",
+            user_id,
+            key,
+            json.dumps(response),
+        )
+
     async def list_conversations(self, user_id, row_count, after_time, after_id):
         order = " ORDER BY c.created_at DESC, c.id DESC LIMIT $2"
         if after_time is None:
@@ -338,8 +380,9 @@ class Postgres:
             after_id,
         )
 
-    async def get_conversation(self, conversation_id, user_id):
-        return await self.pool.fetchrow(
+    async def get_conversation(self, db, conversation_id, user_id):
+        # db là self.pool, hoặc kết nối đang trong transaction để thấy nhóm vừa tạo.
+        return await db.fetchrow(
             SELECT_CONVERSATION + " WHERE c.id = $2",
             user_id,
             conversation_id,
