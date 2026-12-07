@@ -50,7 +50,11 @@ jobs:
           for dir in identity social chat; do
             if [ -d "$dir/tests" ] && [ -f "$dir/requirements.txt" ]; then
               echo "::group::$dir"
-              python -m pip install -r "$dir/requirements.txt"
+              if [ -f "$dir/requirements-dev.txt" ]; then
+                python -m pip install -r "$dir/requirements-dev.txt"
+              else
+                python -m pip install -r "$dir/requirements.txt"
+              fi
               (cd "$dir" && ruff check . && python -m pytest -q)
               echo "::endgroup::"
             fi
@@ -129,12 +133,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install PyYAML for OpenAPI schema check
-        run: python3 -m pip install --quiet pyyaml
+      - name: Install PyYAML and Schemathesis for OpenAPI checks
+        run: python3 -m pip install --quiet pyyaml "schemathesis>=4.33,<5"
       - name: Start full stack including containerized web
         run: docker compose up -d --build --wait
       - name: Verify live OpenAPI schemas and X-Request-ID
         run: BASE_URL=http://127.0.0.1:8080 python3 apitest/schema_check.py
+      - name: Schemathesis live Identity contract fuzzing through Gateway
+        run: |
+          schemathesis --config-file apitest/schemathesis.toml run contracts/openapi.yaml \
+            --url http://127.0.0.1:8080 --include-tag Identity --checks all --max-examples 20 --suppress-health-check all
+      - name: OWASP API and Gateway edge security probe (Identity + Gateway)
+        run: BASE_URL=http://127.0.0.1:8080 node apitest/security_identity_probe.mjs
+      - name: Grafana k6 Identity concurrency and soak test through Gateway
+        run: |
+          docker run --rm --network host -v "$PWD/apitest:/scripts:ro" \
+            -e BASE_URL=http://127.0.0.1:8080 -e K6_VUS=15 -e K6_DURATION=15s \
+            grafana/k6:0.54.0 run /scripts/k6_identity_stress.js
+      - name: Chaos recovery test for Redis outage and Identity Transactional Outbox
+        run: BASE_URL=http://127.0.0.1:8080 bash apitest/chaos_redis_outbox.sh
       - name: Run gateway load smoke and containerized web check
         run: BASE_URL=http://127.0.0.1:8080 WEB_URL=http://127.0.0.1:5173 node apitest/load_smoke.mjs
       - name: Run #6 TST3 dataset seed and p95 latency benchmark (CI smoke scale)
