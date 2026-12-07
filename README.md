@@ -4,43 +4,66 @@ WebChat cho phép chat riêng, chat nhóm, gửi tệp và bản ghi âm, tìm k
 tiếng và tóm tắt tin chưa đọc. Hệ thống gồm ba dịch vụ **Identity**, **Social** và **Chat** (FastAPI),
 một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tích hợp qua REST và WebSocket.
 
-## Trạng thái hiện tại (cập nhật frontend tuần 13)
+## Trạng thái hiện tại
 
 | Hạng mục | Trạng thái |
 |---|---|
-| Contract REST `webchat/contracts/openapi.yaml` (OpenAPI 3.1.1, 25 operation) | Xong, đã lint bằng Spectral |
-| Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Xong |
-| Tài liệu thiết kế, sơ đồ (resource model, ERD, kiến trúc, hexagonal) | Xong, trong `docs/` |
-| Backend Identity / Social / Chat | Chưa bắt đầu (tuần 13–15) |
-| Web frontend | React/TypeScript/Vite: xác thực, bạn bè, chat text, mốc đọc và tóm tắt; demo trên Prism và client WebSocket cho backend thật; xem [đối chiếu hợp đồng](docs/frontend-contract-coverage.md) |
+| Contract REST `webchat/contracts/openapi.yaml` (OpenAPI 3.1.1, **29 operations**, có `v1 -> v2`) | Đã hoàn thiện, lint bằng Spectral & `check_shared.py` |
+| Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Đã hoàn thiện, bundle sạch |
+| Tài liệu thiết kế, báo cáo chất lượng & vòng đời API | Trong `docs/` (xem [Identity & Infra Quality Report](docs/report/Identity_Infra_Quality_Report.md)) |
+| Infra & Gateway (`webchat/docker-compose.yml`, `webchat/gateway`) | Đã triển khai: Nginx `:8080`, PostgreSQL riêng 3 DB, Redis 7, MinIO |
+| Identity Service (`webchat/identity`) | Đã hoàn thiện: Auth JWT + Refresh Rotation, Google OAuth PKCE, Outbox, `/v2/users/me`, `/healthz/ready`, `/metrics` (42/42 tests, 88% coverage) |
+| Social Service (`webchat/services/social`) | Đã triển khai: kết bạn, direct/group chat, internal permissions API |
+| Chat Service (`webchat/services/chat`) | Đã triển khai: lịch sử `seq`, attachments MinIO, read-state, WebSocket `/ws/v1/chat` *(riêng `/messages/search` và `/unread-summary` đang tiếp tục hoàn thiện)* |
+| Web Frontend (`webchat/web`) | React/TypeScript/Vite + Dockerfile: 103/103 unit tests (Vitest) + Playwright E2E |
 
 ## Cấu trúc thư mục
 
-```
+```text
 .
+├── Makefile                        # Lệnh chuẩn để khởi chạy, seed, kiểm thử & benchmark
 ├── README.md
 ├── docs/
-│   ├── report/            # Báo cáo tuần, project brief, báo cáo tiến độ
-│   ├── diagrams/          # WebChat_Diagrams.drawio và ảnh PNG xuất ra
-│   ├── demo/              # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
-│   └── slides/            # Slide thuyết trình
+│   ├── report/                     # Báo cáo tiến độ & Identity/Infra Quality Report
+│   ├── diagrams/                   # Sơ đồ kiến trúc, ERD, Hexagonal
+│   ├── demo/                       # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
+│   └── slides/                     # Slide thuyết trình
 └── webchat/
-    ├── contracts/
-    │   ├── openapi.yaml            # REST: Public API /api/v1 và Internal API /internal/v1
-    │   ├── asyncapi.yaml           # WebSocket /ws/v1/chat
-    │   └── asyncapi.bundled.yaml   # Bản bundle để mở trên AsyncAPI Studio
-    ├── gateway/                    # Cấu hình Nginx API Gateway
-    ├── identity/                   # Identity Service (FastAPI + PostgreSQL + Alembic)
+    ├── contracts/                  # openapi.yaml (29 ops), asyncapi.yaml, check_shared.py
+    ├── gateway/                    # Nginx API Gateway (rate limit, security headers, keepalive)
+    ├── identity/                   # Identity Service (Hexagonal, FastAPI, Alembic, pytest + Schemathesis)
     ├── services/
-    │   ├── chat/                   # Mã nguồn, kiểm thử và Docker Compose của Chat Service
-    │   └── social/                 # Khung Docker/requirements của Social Service
-    ├── web/                        # React + TypeScript + Vite; xem web/README.md
+    │   ├── chat/                   # Chat Service (REST + WebSocket + MinIO)
+    │   └── social/                 # Social Service (Friends, Conversations, Internal Permissions)
+    ├── apitest/                    # Newman, Schemathesis, k6, OWASP probe, Chaos & Perf scripts
+    ├── web/                        # Web Frontend (React + TypeScript + Vite)
     └── docker-compose.yml
 ```
 
-Sau mốc thiết kế tuần 12, Identity Service và hạ tầng Docker/Nginx đã được triển khai tại `webchat/identity` và `webchat/docker-compose.yml`; frontend tại `webchat/web`; luồng gửi tin WebSocket và đính kèm tại [`webchat/services/chat`](webchat/services/chat) (xem [báo cáo Chat Service](webchat/services/chat/docs/Chat_Service.md)).
+## Cài đặt, Khởi chạy & Kiểm thử (Live Docker Stack)
 
-## Chạy frontend tuần 13
+```bash
+# 1. Khởi chạy toàn bộ hạ tầng (3 PostgreSQL DB, MinIO, Redis, Identity, Social, Chat, Gateway :8080, Web :5173)
+make up-all
+
+# 2. Kiểm tra trạng thái container & nạp dữ liệu mẫu (long, lam, nghia, tuan + test1..test10)
+make ps
+make seed
+
+# 3. Kiểm tra kiến trúc, contract chung & build frontend
+make test
+
+# 4. Chạy bộ kiểm thử toàn diện cho Gateway + Identity + Redis Outbox
+#    (Unit/Race/OWASP + Schemathesis fuzz + Live OWASP probe + Grafana k6 + Redis Chaos + AB Perf)
+make test-identity-hardcore
+
+# 5. Chạy E2E tích hợp toàn hệ thống (Newman + WebSocket + Playwright live)
+make test-e2e
+```
+
+Mở giao diện web tại `http://127.0.0.1:5173` (đăng nhập nhanh `long` / `example123`) hoặc gọi trực tiếp API qua Gateway `http://127.0.0.1:8080`. Nếu cổng `8080` bị trùng, truyền thêm `GATEWAY_PORT=18080`.
+
+### Chế độ frontend dev HMR / mock (tuỳ chọn)
 
 Từ thư mục gốc repo, cài dependencies và tạo cấu hình frontend:
 
@@ -52,12 +75,7 @@ Copy-Item webchat/web/.env.example webchat/web/.env
 Mở hai terminal tại gốc repo: `npm.cmd --prefix webchat/web run mock` để bật Prism tại
 `http://localhost:4010` và `npm.cmd --prefix webchat/web run dev` để bật frontend tại
 `http://127.0.0.1:5173`. Trên Linux/macOS dùng `npm` thay cho `npm.cmd`.
-
-Đăng nhập demo bằng `long` / `example123`. Prism trả dữ liệu mẫu cố định, không lưu tài khoản mới.
-Frontend lấy danh tính từ `/api/v1/users/me` và so sánh `sender.id` để phân biệt tin gửi/nhận.
-Chọn **Bạn bè** để tìm username chính xác, quản lý lời mời, lọc danh sách bạn bè và mở chat riêng.
-Chat mock cho gửi tin trong bộ nhớ tab, có nhãn demo; tin gửi mất khi tải lại. Mốc đọc và tóm tắt gọi REST Prism. Đặt `VITE_API_MODE=live` khi nối WebSocket/backend thật.
-Xem [hướng dẫn frontend](webchat/web/README.md) để chạy kiểm thử, xem giới hạn phạm vi và đổi sang backend thật tuần 14.
+Xem [hướng dẫn frontend](webchat/web/README.md) để chạy kiểm thử chi tiết.
 
 ## Xem Contract API
 
