@@ -1,6 +1,6 @@
 import asyncio
 import os
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 import asyncpg
 import httpx
@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 
 from .error_handlers import register_error_handlers
 from .history import router as history_router
-from .media import Objects, router as media_router
+from .media import Objects, clean_pending, router as media_router
 from .postgres import Postgres, relay
 from .read_state import router as read_state_router
 from .security import SocialPermissions, Tokens
@@ -27,12 +27,13 @@ async def lifespan(app):
             state.rooms = Rooms()
             state.wake = asyncio.Event()
             worker = asyncio.create_task(relay(state.store, state.rooms.publish, state.wake))
+            cleaner = asyncio.create_task(clean_pending(pool, state.objects))
             try:
                 yield
             finally:
                 worker.cancel()
-                with suppress(asyncio.CancelledError):
-                    await worker
+                cleaner.cancel()
+                await asyncio.gather(worker, cleaner, return_exceptions=True)
 
 
 async def ready(request: Request):

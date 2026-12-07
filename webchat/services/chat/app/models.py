@@ -30,6 +30,7 @@ class ReadMarker(Base):
 class Attachment(Base):
     __tablename__ = "attachments"
     __table_args__ = (
+        sa.Index("attachments_expiry", "expires_at"),
         sa.CheckConstraint("kind IN ('audio', 'file')"),
         sa.CheckConstraint("byte_size > 0"),
         sa.CheckConstraint("(kind = 'audio' AND duration_ms IS NOT NULL AND duration_ms BETWEEN 0 AND 300000)"
@@ -45,6 +46,7 @@ class Attachment(Base):
     media_type: Mapped[str] = mapped_column(sa.Text)
     byte_size: Mapped[int]
     duration_ms: Mapped[int | None]
+    upload_complete: Mapped[bool] = mapped_column(server_default=sa.true())
     expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True),
                                                 server_default=sa.text("now() + interval '24 hours'"))
 
