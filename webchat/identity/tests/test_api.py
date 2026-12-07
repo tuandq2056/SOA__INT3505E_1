@@ -468,4 +468,48 @@ async def test_google_oauth_protocol_flow_pkce_cookie_and_single_use_state(tmp_p
             assert challenge1 != challenge2
 
 
+async def test_http_errors_and_db_outage_conform_to_error_response_contract(client):
+    rid_404 = "55000000-0000-4000-8000-000000000404"
+    res_404 = await client.get("/api/v1/auth/nonexistent", headers={"X-Request-ID": rid_404})
+    assert res_404.status_code == 404
+    assert res_404.headers["X-Request-ID"] == rid_404
+    assert res_404.json()["request_id"] == rid_404
+    assert res_404.json()["error"]["code"] == "NOT_FOUND"
+
+    rid_405 = "55000000-0000-4000-8000-000000000405"
+    res_405 = await client.get("/api/v1/auth/login", headers={"X-Request-ID": rid_405})
+    assert res_405.status_code == 405
+    assert res_405.headers["X-Request-ID"] == rid_405
+    assert res_405.json()["request_id"] == rid_405
+    assert res_405.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+async def test_database_error_returns_503_identity_unavailable(tmp_path: Path):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.exc import OperationalError
+
+    from app.deps import get_user_repository
+
+    settings = _make_settings(tmp_path)
+    app = create_app(settings)
+
+    class BrokenRepo:
+        async def get_by_username(self, username: str):
+            raise OperationalError("SELECT 1", {}, Exception("db down"))
+
+    app.dependency_overrides[get_user_repository] = lambda: BrokenRepo()
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.post(
+                "/api/v1/auth/login",
+                json={"username": "someone", "password": "password123"},
+            )
+    assert res.status_code == 503
+    body = res.json()
+    assert body["error"]["code"] == "IDENTITY_UNAVAILABLE"
+    uuid.UUID(body["request_id"])
+
+
+
 

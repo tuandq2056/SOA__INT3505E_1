@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
@@ -189,6 +191,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "VALIDATION_ERROR",
             "Dữ liệu không hợp lệ.",
             fields,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        code = "NOT_FOUND" if exc.status_code == 404 else "VALIDATION_ERROR"
+        message = (
+            "Không tìm thấy đường dẫn."
+            if exc.status_code == 404
+            else str(exc.detail or "Yêu cầu không hợp lệ.")
+        )
+        return _error_response(request_id, exc.status_code, code, message)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        _http_logger.error("Database unavailable (request_id=%s)", request_id, exc_info=exc)
+        return _error_response(
+            request_id,
+            503,
+            "IDENTITY_UNAVAILABLE",
+            "Dịch vụ xác thực tạm thời gián đoạn.",
         )
 
     @app.exception_handler(Exception)

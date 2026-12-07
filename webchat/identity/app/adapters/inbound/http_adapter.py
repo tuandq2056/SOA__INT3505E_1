@@ -91,6 +91,7 @@ async def register(
     "/api/v1/auth/login",
     status_code=status.HTTP_200_OK,
     response_model=TokenResponseSchema,
+    response_model_exclude_none=True,
     tags=["Identity"],
 )
 async def login(
@@ -105,6 +106,7 @@ async def login(
     "/api/v1/auth/refresh",
     status_code=status.HTTP_200_OK,
     response_model=TokenResponseSchema,
+    response_model_exclude_none=True,
     tags=["Identity"],
 )
 async def refresh_token(
@@ -199,7 +201,7 @@ async def google_exchange(
         cookie_value=request.cookies.get("wc_google_flow"),
     )
     response = JSONResponse(
-        content=_session_to_response(session).model_dump(),
+        content=_session_to_response(session).model_dump(exclude_none=True),
         status_code=status.HTTP_200_OK,
     )
     response.delete_cookie(

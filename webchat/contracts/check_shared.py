@@ -39,6 +39,17 @@ def collect_external_refs(node: object, found: set[str]) -> None:
             collect_external_refs(item, found)
 
 
+def check_object_schemas(node: object, path: str, failures: list[str]) -> None:
+    if isinstance(node, dict):
+        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+            failures.append(f"{path} must set additionalProperties: false")
+        for key, value in node.items():
+            check_object_schemas(value, f"{path}.{key}", failures)
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            check_object_schemas(item, f"{path}[{idx}]", failures)
+
+
 def main() -> int:
     openapi = load_yaml("openapi.yaml")
     asyncapi = load_yaml("asyncapi.yaml")
@@ -64,11 +75,25 @@ def main() -> int:
             failures.append(f"asyncapi.yaml references missing OpenAPI schema: {ref_name}")
 
     for name, schema in rest_schemas.items():
-        if isinstance(schema, dict) and schema.get("type") == "object":
-            if schema.get("additionalProperties") is not False:
-                failures.append(
-                    f"openapi.yaml schema {name} must set additionalProperties: false"
-                )
+        check_object_schemas(schema, f"openapi.yaml#/components/schemas/{name}", failures)
+
+    seen_op_ids: set[str] = set()
+    http_methods = {"get", "post", "put", "patch", "delete", "options", "head"}
+    for path_key, path_item in openapi.get("paths", {}).items():
+        if not isinstance(path_item, dict):
+            continue
+        for method, operation in path_item.items():
+            if method.lower() not in http_methods or not isinstance(operation, dict):
+                continue
+            op_id = operation.get("operationId")
+            if not op_id:
+                failures.append(f"openapi.yaml {method.upper()} {path_key} missing operationId")
+            elif op_id in seen_op_ids:
+                failures.append(f"openapi.yaml duplicate operationId: {op_id}")
+            else:
+                seen_op_ids.add(op_id)
+            if not operation.get("tags"):
+                failures.append(f"openapi.yaml {method.upper()} {path_key} missing tags")
 
     if failures:
         print("Shared contract check failed:", file=sys.stderr)
@@ -78,7 +103,8 @@ def main() -> int:
 
     print(
         f"Shared contract check passed: OpenAPI defines {', '.join(REQUIRED_REST_SCHEMAS)}; "
-        f"all object schemas enforce additionalProperties: false; "
+        f"all nested object schemas enforce additionalProperties: false; "
+        f"{len(seen_op_ids)} unique operations; "
         f"AsyncAPI references {', '.join(sorted(ws_refs))}."
     )
     return 0
