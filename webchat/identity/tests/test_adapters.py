@@ -232,3 +232,61 @@ def test_create_engine_applies_postgres_pool_tuning(monkeypatch: pytest.MonkeyPa
     }
 
 
+async def test_transactional_outbox_records_and_dispatches_events(tmp_path: Path) -> None:
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from app.adapters.outbound.postgres_repository import (
+        PostgresOutboxRepository,
+        PostgresRefreshTokenRepository,
+    )
+    from app.application.use_cases import DispatchOutboxUseCase
+
+    class FakeBroker:
+        def __init__(self) -> None:
+            self.messages: list[tuple[str, str]] = []
+
+        async def publish(self, channel: str, message: str) -> None:
+            self.messages.append((channel, message))
+
+        async def close(self) -> None:
+            return None
+
+    db_path = tmp_path / "outbox_adapter.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    hasher = Pbkdf2PasswordHasher()
+    broker = FakeBroker()
+
+    async with session_factory() as db:
+        users = PostgresUserRepository(db)
+        refresh_repo = PostgresRefreshTokenRepository(db)
+        outbox_repo = PostgresOutboxRepository(db)
+
+        user = await users.create_user("outbox_user", hasher.hash_password("example123"))
+        await refresh_repo.create_token(
+            user_id=user.id,
+            family_id="fam-outbox",
+            token_hash="d" * 64,
+            expires_at=datetime.now(UTC) + timedelta(days=1),
+        )
+        await refresh_repo.revoke_family("fam-outbox", datetime.now(UTC))
+
+        dispatched = await DispatchOutboxUseCase(outbox_repo=outbox_repo, broker=broker).execute()
+        assert dispatched == 2
+        assert len(broker.messages) == 2
+
+        types = [json.loads(msg)["type"] for _, msg in broker.messages]
+        assert types == ["identity.user.created", "identity.session.revoked"]
+        assert broker.messages[0][0] == "webchat:identity:events"
+
+        # Subsequent dispatch sees zero unpublished events
+        assert await DispatchOutboxUseCase(outbox_repo=outbox_repo, broker=broker).execute() == 0
+
+    await engine.dispose()
+
+
+

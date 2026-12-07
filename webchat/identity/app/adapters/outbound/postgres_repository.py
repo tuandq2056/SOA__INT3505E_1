@@ -1,5 +1,6 @@
 """SQLAlchemy PostgreSQL/SQLite outbound adapter for UserRepositoryPort."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -7,8 +8,8 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.models import DomainError, RefreshTokenRecord, UserRecord
-from app.models import RefreshTokenModel, UserModel
+from app.domain.models import DomainError, OutboxEventRecord, RefreshTokenRecord, UserRecord
+from app.models import IdentityOutboxModel, RefreshTokenModel, UserModel
 
 
 def _utc(dt: datetime | None) -> datetime | None:
@@ -36,12 +37,20 @@ class PostgresUserRepository:
         self._session = session
 
     async def create_user(self, username: str, password_hash: str) -> UserRecord:
+        user_id = str(uuid.uuid4())
         user = UserModel(
-            id=str(uuid.uuid4()),
+            id=user_id,
             username=username,
             password_hash=password_hash,
         )
+        outbox = IdentityOutboxModel(
+            id=str(uuid.uuid4()),
+            event_type="identity.user.created",
+            aggregate_id=user_id,
+            payload_json=json.dumps({"id": user_id, "username": username}),
+        )
         self._session.add(user)
+        self._session.add(outbox)
         try:
             await self._session.commit()
         except IntegrityError as exc:
@@ -145,8 +154,19 @@ class PostgresRefreshTokenRepository:
             .values(revoked_at=_utc(revoked_at))
         )
         result = await self._session.execute(stmt)
+        revoked_count = int(result.rowcount or 0)
+        if revoked_count > 0:
+            payload = {"scope": "family", "family_id": family_id, "revoked": revoked_count}
+            self._session.add(
+                IdentityOutboxModel(
+                    id=str(uuid.uuid4()),
+                    event_type="identity.session.revoked",
+                    aggregate_id=family_id,
+                    payload_json=json.dumps(payload),
+                )
+            )
         await self._session.commit()
-        return int(result.rowcount or 0)
+        return revoked_count
 
     async def revoke_all_for_user(self, user_id: str, revoked_at: datetime) -> int:
         stmt = (
@@ -156,6 +176,59 @@ class PostgresRefreshTokenRepository:
                 RefreshTokenModel.revoked_at.is_(None),
             )
             .values(revoked_at=_utc(revoked_at))
+        )
+        result = await self._session.execute(stmt)
+        revoked_count = int(result.rowcount or 0)
+        if revoked_count > 0:
+            payload = {"scope": "user", "user_id": user_id, "revoked": revoked_count}
+            self._session.add(
+                IdentityOutboxModel(
+                    id=str(uuid.uuid4()),
+                    event_type="identity.session.revoked",
+                    aggregate_id=user_id,
+                    payload_json=json.dumps(payload),
+                )
+            )
+        await self._session.commit()
+        return revoked_count
+
+
+class PostgresOutboxRepository:
+    """Outbound persistence adapter for querying and acknowledging Identity outbox events."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def fetch_unpublished(self, limit: int = 100) -> list[OutboxEventRecord]:
+        stmt = (
+            select(IdentityOutboxModel)
+            .where(IdentityOutboxModel.published_at.is_(None))
+            .order_by(IdentityOutboxModel.created_at.asc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [
+            OutboxEventRecord(
+                id=row.id,
+                event_type=row.event_type,
+                aggregate_id=row.aggregate_id,
+                payload_json=row.payload_json,
+                created_at=_utc(row.created_at),  # type: ignore[arg-type]
+                published_at=_utc(row.published_at),
+            )
+            for row in rows
+        ]
+
+    async def mark_published(self, event_ids: list[str], published_at: datetime) -> int:
+        if not event_ids:
+            return 0
+        stmt = (
+            update(IdentityOutboxModel)
+            .where(
+                IdentityOutboxModel.id.in_(event_ids),
+                IdentityOutboxModel.published_at.is_(None),
+            )
+            .values(published_at=_utc(published_at))
         )
         result = await self._session.execute(stmt)
         await self._session.commit()

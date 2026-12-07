@@ -17,6 +17,8 @@ class Settings:
     db_max_overflow: int = 20
     db_pool_recycle: int = 1800
     db_command_timeout: int = 10
+    redis_url: str = ""
+    outbox_poll_interval_seconds: float = 0.5
 
 
 def get_settings() -> Settings:
@@ -41,4 +43,6 @@ def get_settings() -> Settings:
         db_max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
         db_pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "1800")),
         db_command_timeout=int(os.getenv("DB_COMMAND_TIMEOUT", "10")),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        outbox_poll_interval_seconds=float(os.getenv("OUTBOX_POLL_INTERVAL_SECONDS", "0.5")),
     )

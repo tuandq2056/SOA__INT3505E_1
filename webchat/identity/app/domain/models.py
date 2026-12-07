@@ -21,6 +21,16 @@ class RefreshTokenRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class OutboxEventRecord:
+    id: str
+    event_type: str
+    aggregate_id: str
+    payload_json: str
+    created_at: datetime
+    published_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ErrorFieldDetail:
     field: str
     reason: str

@@ -1,5 +1,6 @@
 """Identity application use cases covering IDN1 (Auth & JWT/Refresh) and IDN2 (Profile & Lookup)."""
 
+import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -7,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 
 from app.domain.models import DomainError, UserRecord
 from app.domain.ports import (
+    EventBrokerPort,
+    OutboxRepositoryPort,
     PasswordHasherPort,
     RefreshTokenRepositoryPort,
     TokenProviderPort,
@@ -278,3 +281,39 @@ class InternalGetUserUseCase:
                 status_code=404,
             )
         return user
+
+
+class DispatchOutboxUseCase:
+    """Publish pending Identity outbox events to the async broker and mark published."""
+
+    def __init__(
+        self,
+        outbox_repo: OutboxRepositoryPort,
+        broker: EventBrokerPort,
+        channel: str = "webchat:identity:events",
+    ) -> None:
+        self._outbox_repo = outbox_repo
+        self._broker = broker
+        self._channel = channel
+
+    async def execute(self, batch_size: int = 100) -> int:
+        events = await self._outbox_repo.fetch_unpublished(limit=batch_size)
+        if not events:
+            return 0
+
+        published_ids: list[str] = []
+        for event in events:
+            envelope = json.dumps(
+                {
+                    "id": event.id,
+                    "type": event.event_type,
+                    "aggregate_id": event.aggregate_id,
+                    "payload": json.loads(event.payload_json),
+                    "created_at": _ensure_utc(event.created_at).isoformat(),
+                }
+            )
+            await self._broker.publish(self._channel, envelope)
+            published_ids.append(event.id)
+
+        await self._outbox_repo.mark_published(published_ids, datetime.now(UTC))
+        return len(published_ids)

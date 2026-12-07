@@ -3,7 +3,23 @@
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.domain.models import RefreshTokenRecord, UserRecord
+from app.domain.models import OutboxEventRecord, RefreshTokenRecord, UserRecord
+
+
+class OutboxRepositoryPort(Protocol):
+    """Outbound port for transactional outbox queries and ack updates."""
+
+    async def fetch_unpublished(self, limit: int = 100) -> list[OutboxEventRecord]: ...
+
+    async def mark_published(self, event_ids: list[str], published_at: datetime) -> int: ...
+
+
+class EventBrokerPort(Protocol):
+    """Outbound port for asynchronous event publication (e.g. Redis Pub/Sub)."""
+
+    async def publish(self, channel: str, message: str) -> None: ...
+
+    async def close(self) -> None: ...
 
 
 class UserRepositoryPort(Protocol):
