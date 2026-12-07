@@ -13,7 +13,7 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | #10 SOC1 lời mời kết bạn | Xong |
 | #11 SOC2 bạn bè | Xong |
 | #12 SOC3 chat riêng | Xong |
-| #13 SOC4 nhóm | Đang làm: đã kiểm tra tên và thành viên |
+| #13 SOC4 nhóm | Đang làm: tạo nhóm xong, còn Idempotency-Key |
 | #14 SOC5 danh sách hội thoại | Chưa làm |
 | #15 SOC6 API nội bộ kiểm tra quyền | Xong |
 
@@ -49,7 +49,7 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `31 passed`.
+Kết quả hiện tại: `34 passed`.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.
 

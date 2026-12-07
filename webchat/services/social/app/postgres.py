@@ -289,6 +289,38 @@ class Postgres:
             high,
         )
 
+    async def lock_friends_among(self, db, user_id, member_ids):
+        # Người kia có thể nằm ở user_low hoặc user_high nên phải xét cả hai cột.
+        rows = await db.fetch(
+            """
+            SELECT 1 FROM social.friendships
+            WHERE (user_low = $1 AND user_high = ANY($2))
+               OR (user_high = $1 AND user_low = ANY($2))
+            FOR UPDATE
+            """,
+            user_id,
+            member_ids,
+        )
+        return len(rows)
+
+    async def create_group_conversation(self, db, creator_id, name, member_ids):
+        conversation_id = uuid.uuid4()
+        await db.execute(
+            "INSERT INTO social.conversations (id, type, name, created_by) VALUES ($1, 'group', $2, $3)",
+            conversation_id,
+            name,
+            creator_id,
+        )
+
+        member_rows = [(conversation_id, creator_id)]
+        for member_id in member_ids:
+            member_rows.append((conversation_id, member_id))
+        await db.executemany(
+            "INSERT INTO social.conversation_members (conversation_id, user_id) VALUES ($1, $2)",
+            member_rows,
+        )
+        return conversation_id
+
     async def list_conversations(self, user_id, row_count, after_time, after_id):
         order = " ORDER BY c.created_at DESC, c.id DESC LIMIT $2"
         if after_time is None:

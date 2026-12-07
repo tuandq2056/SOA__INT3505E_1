@@ -15,10 +15,9 @@ from .domain import (
     decode_cursor,
     encode_cursor,
     invalid_cursor,
-    todo,
     unavailable,
 )
-from .postgres import friend_request_to_json
+from .postgres import conversation_to_json, friend_request_to_json
 from .security import chat_service, current_user
 
 public = APIRouter(prefix="/api/v1", tags=["Social"])
@@ -245,6 +244,8 @@ async def create_group_conversation(
     idempotency_key: UUID = Header(),
     caller: User = Depends(current_user),
 ):
+    store = request.app.state.store
+
     name = body.name.strip()
     if len(name) < 1 or len(name) > 80:
         raise SocialError(
@@ -267,7 +268,17 @@ async def create_group_conversation(
     if caller.id in member_ids:
         raise SocialError("INVALID_MEMBERS", 422, "Người tạo tự vào nhóm, không cần thêm chính mình.")
 
-    raise todo("#13 SOC4")
+    async with store.pool.acquire() as db:
+        async with db.transaction():
+            # Khóa các dòng bạn bè để không ai hủy kết bạn giữa chừng.
+            friend_count = await store.lock_friends_among(db, caller.id, member_ids)
+            if friend_count != len(member_ids):
+                raise SocialError("FRIENDSHIP_REQUIRED", 403, "Chỉ được thêm bạn bè vào nhóm.")
+
+            conversation_id = await store.create_group_conversation(db, caller.id, name, member_ids)
+
+    row = await store.get_conversation(conversation_id, caller.id)
+    return JSONResponse(conversation_to_json(row), status_code=201)
 
 
 @public.get("/conversations")
