@@ -245,6 +245,28 @@ async def create_group_conversation(
     idempotency_key: UUID = Header(),
     caller: User = Depends(current_user),
 ):
+    name = body.name.strip()
+    if len(name) < 1 or len(name) > 80:
+        raise SocialError(
+            "VALIDATION_ERROR",
+            422,
+            "Tên nhóm phải có từ 1 đến 80 ký tự.",
+            fields=[{"field": "name", "reason": "Sau khi bỏ khoảng trắng hai đầu, tên phải có từ 1 đến 80 ký tự."}],
+        )
+
+    member_ids = body.member_ids
+    if len(member_ids) < 2 or len(member_ids) > 49:
+        raise SocialError("INVALID_MEMBERS", 422, "Nhóm cần từ 2 đến 49 thành viên, không tính người tạo.")
+
+    checked_ids = []
+    for member_id in member_ids:
+        if member_id in checked_ids:
+            raise SocialError("INVALID_MEMBERS", 422, "Danh sách thành viên bị trùng.")
+        checked_ids.append(member_id)
+
+    if caller.id in member_ids:
+        raise SocialError("INVALID_MEMBERS", 422, "Người tạo tự vào nhóm, không cần thêm chính mình.")
+
     raise todo("#13 SOC4")
 
 

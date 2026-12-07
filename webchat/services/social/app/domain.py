@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class SocialError(Exception):
@@ -69,8 +69,9 @@ class FriendRequestDecision(BaseModel):
 
 class GroupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=80)
-    member_ids: list[UUID] = Field(min_length=2, max_length=49)
+    # Độ dài tên và số thành viên kiểm tra ở routes.py.
+    name: str
+    member_ids: list[UUID]
 
 
 def sort_pair(user_a, user_b):
