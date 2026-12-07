@@ -5,12 +5,16 @@ plug into Identity through this HTTP adapter, which delegates exclusively to
 application use cases.
 """
 
+import time
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Request, status
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Path, Request, Response, status
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import ValidationError
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.use_cases import (
     AuthSession,
@@ -29,6 +33,7 @@ from app.deps import (
     get_app_settings,
     get_current_user,
     get_current_user_token_claims,
+    get_db_session,
     get_google_oauth_use_case,
     get_internal_user_use_case,
     get_login_use_case,
@@ -40,11 +45,13 @@ from app.deps import (
     require_service_token,
 )
 from app.domain.models import DomainError, ErrorFieldDetail, UserRecord
+from app.models import IdentityOutboxModel, UserModel
 from app.schemas import (
     CredentialsSchema,
     GoogleExchangeSchema,
     LoginRequestSchema,
     PublicUserSchema,
+    PublicUserV2Schema,
     RefreshRequestSchema,
     RevokeRequestSchema,
     RevokeResponseSchema,
@@ -52,6 +59,7 @@ from app.schemas import (
 )
 
 router = APIRouter()
+_APP_STARTED_AT = time.monotonic()
 
 
 def _session_to_response(session: AuthSession) -> TokenResponseSchema:
@@ -68,6 +76,66 @@ def _session_to_response(session: AuthSession) -> TokenResponseSchema:
 @router.get("/healthz", tags=["Health"])
 async def healthz() -> dict[str, str]:
     return {"status": "ok", "service": "identity"}
+
+
+@router.get("/healthz/ready", tags=["Health"])
+async def healthz_ready(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> JSONResponse:
+    await session.execute(text("SELECT 1"))
+    redis_status = "disabled"
+    overall = "ok"
+    if settings.redis_url:
+        try:
+            import redis.asyncio as aioredis
+
+            client = aioredis.from_url(settings.redis_url)
+            try:
+                await client.ping()
+                redis_status = "up"
+            finally:
+                await client.aclose()
+        except Exception:
+            redis_status = "down"
+            overall = "degraded"
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "status": overall,
+            "service": "identity",
+            "database": "up",
+            "redis": redis_status,
+        },
+    )
+
+
+@router.get("/metrics", tags=["Health"], response_class=PlainTextResponse)
+async def metrics(session: Annotated[AsyncSession, Depends(get_db_session)]) -> PlainTextResponse:
+    users_total = (await session.execute(select(func.count()).select_from(UserModel))).scalar_one()
+    outbox_pending = (
+        await session.execute(
+            select(func.count())
+            .select_from(IdentityOutboxModel)
+            .where(IdentityOutboxModel.published_at.is_(None))
+        )
+    ).scalar_one()
+    uptime = max(0.0, time.monotonic() - _APP_STARTED_AT)
+    lines = [
+        "# HELP identity_users_total Total registered Identity users",
+        "# TYPE identity_users_total gauge",
+        f"identity_users_total {int(users_total)}",
+        "# HELP identity_outbox_pending Unpublished Identity outbox events awaiting relay",
+        "# TYPE identity_outbox_pending gauge",
+        f"identity_outbox_pending {int(outbox_pending)}",
+        "# HELP identity_uptime_seconds Identity service process uptime in seconds",
+        "# TYPE identity_uptime_seconds gauge",
+        f"identity_uptime_seconds {uptime:.2f}",
+    ]
+    return PlainTextResponse(
+        content="\n".join(lines) + "\n",
+        media_type="text/plain; version=0.0.4",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -236,11 +304,35 @@ async def google_exchange(
     status_code=status.HTTP_200_OK,
     response_model=PublicUserSchema,
     tags=["Identity"],
+    deprecated=True,
 )
 async def get_me(
+    response: Response,
     current_user: Annotated[UserRecord, Depends(get_current_user)],
 ) -> PublicUserSchema:
+    response.headers["Deprecation"] = "true"
+    response.headers["Sunset"] = "Wed, 01 Jul 2026 00:00:00 GMT"
+    response.headers["Link"] = '</api/v2/users/me>; rel="successor-version"'
     return PublicUserSchema(id=current_user.id, username=current_user.username)
+
+
+@router.get(
+    "/api/v2/users/me",
+    status_code=status.HTTP_200_OK,
+    response_model=PublicUserV2Schema,
+    tags=["Identity"],
+)
+async def get_me_v2(
+    current_user: Annotated[UserRecord, Depends(get_current_user)],
+) -> PublicUserV2Schema:
+    provider = "google" if current_user.password_hash.startswith("!oauth") else "local"
+    created = (current_user.created_at or datetime.now(UTC)).astimezone(UTC)
+    return PublicUserV2Schema(
+        id=current_user.id,
+        username=current_user.username,
+        auth_provider=provider,
+        created_at=created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
 
 
 @router.get(

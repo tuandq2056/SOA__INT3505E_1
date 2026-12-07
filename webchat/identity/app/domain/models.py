@@ -7,6 +7,7 @@ class UserRecord:
     id: str
     username: str
     password_hash: str
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

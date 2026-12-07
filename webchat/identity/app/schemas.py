@@ -31,6 +31,15 @@ class PublicUserSchema(BaseModel):
     username: str
 
 
+class PublicUserV2Schema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    username: str
+    auth_provider: Literal["local", "google"]
+    created_at: str
+
+
 class TokenResponseSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

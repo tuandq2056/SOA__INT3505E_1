@@ -144,12 +144,22 @@ paths:
     get:
       tags: [Identity]
       operationId: getMe
-      summary: The authenticated user
-      description: Returns the public profile of the user in the bearer token.
+      deprecated: true
+      summary: The authenticated user (v1, deprecated — migrate to /api/v2/users/me)
+      description: |
+        Returns the public profile of the user in the bearer token. Kept 100% backward-compatible
+        while emitting RFC 8594 `Deprecation`, `Sunset`, and `Link` headers pointing to `/api/v2/users/me`.
       security: [{ bearerAuth: [] }]
       responses:
         '200':
           description: OK
+          headers:
+            Deprecation:
+              schema: { type: string }
+            Sunset:
+              schema: { type: string }
+            Link:
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PublicUser' }
@@ -157,6 +167,32 @@ paths:
                 long:
                   summary: The same Long profile used by the login and message examples
                   value: { id: a1000000-0000-4000-8000-000000000001, username: long }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /api/v2/users/me:
+    get:
+      tags: [Identity]
+      operationId: getMeV2
+      summary: The authenticated user (v2 profile with provider and creation timestamp)
+      description: |
+        Successor to `GET /api/v1/users/me`. Extends the response with `auth_provider` (`local` or
+        `google`) and `created_at` (RFC 3339 UTC).
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicUserV2' }
+              examples:
+                long:
+                  summary: v2 profile for local account Long
+                  value:
+                    id: a1000000-0000-4000-8000-000000000001
+                    username: long
+                    auth_provider: local
+                    created_at: '2026-04-01T10:00:00Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
 
@@ -291,6 +327,9 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
+            examples:
+              rotate:
+                value: { refresh_token: 'rt_example_opaque_token_value_123456' }
       responses:
         '200':
           description: OK
@@ -310,12 +349,16 @@ paths:
       summary: Revoke the current refresh token family
       description: |
         Revokes the given refresh token and its rotation family. Idempotent: already-revoked
-        or unknown tokens also succeed with 204.
+        or unknown tokens also succeed with 204. When an Authorization Bearer header is also
+        included, the caller's current JWT `jti` is revoked immediately in Redis.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
+            examples:
+              logoutSession:
+                value: { refresh_token: 'rt_example_opaque_token_value_123456' }
       responses:
         '204':
           description: Logged out
@@ -329,20 +372,26 @@ paths:
       summary: Revoke a single session or all active refresh tokens for the caller
       description: |
         Requires a valid Bearer access token. Revokes either the specified refresh token's family
-        (if owned by the caller) or all active refresh tokens of the caller when `revoke_all` is
-        true or `refresh_token` is omitted.
+        (if owned by the caller) or all active sessions (`revoke_all: true`, which also immediately
+        invalidates all previously issued JWT access tokens of the caller via `revoked_before_ms`).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RevokeRequest' }
+            examples:
+              revokeAll:
+                value: { revoke_all: true }
       responses:
         '200':
           description: Revoked count
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RevokeResponse' }
+              examples:
+                revokedTwo:
+                  value: { revoked: 2 }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -1481,6 +1530,16 @@ components:
       properties:
         id: { type: string, format: uuid }
         username: { type: string }
+
+    PublicUserV2:
+      type: object
+      additionalProperties: false
+      required: [id, username, auth_provider, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        auth_provider: { type: string, enum: [local, google] }
+        created_at: { type: string, format: date-time }
 
     TokenResponse:
       type: object

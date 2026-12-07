@@ -72,7 +72,12 @@ class PostgresUserRepository:
                 message="Username đã được sử dụng.",
                 status_code=409,
             ) from exc
-        return UserRecord(id=user.id, username=user.username, password_hash=user.password_hash)
+        return UserRecord(
+            id=user.id,
+            username=user.username,
+            password_hash=user.password_hash,
+            created_at=_utc(user.created_at),
+        )
 
     async def get_by_username(self, username: str) -> UserRecord | None:
         stmt = select(UserModel).where(UserModel.username == username.lower())
@@ -80,7 +85,12 @@ class PostgresUserRepository:
         row = result.scalar_one_or_none()
         if row is None:
             return None
-        return UserRecord(id=row.id, username=row.username, password_hash=row.password_hash)
+        return UserRecord(
+            id=row.id,
+            username=row.username,
+            password_hash=row.password_hash,
+            created_at=_utc(row.created_at),
+        )
 
     async def get_by_id(self, user_id: str) -> UserRecord | None:
         stmt = select(UserModel).where(UserModel.id == user_id)
@@ -88,7 +98,12 @@ class PostgresUserRepository:
         row = result.scalar_one_or_none()
         if row is None:
             return None
-        return UserRecord(id=row.id, username=row.username, password_hash=row.password_hash)
+        return UserRecord(
+            id=row.id,
+            username=row.username,
+            password_hash=row.password_hash,
+            created_at=_utc(row.created_at),
+        )
 
 
 class PostgresRefreshTokenRepository:
@@ -328,7 +343,12 @@ class PostgresOAuthIdentityRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
-        return UserRecord(id=row.id, username=row.username, password_hash=row.password_hash)
+        return UserRecord(
+            id=row.id,
+            username=row.username,
+            password_hash=row.password_hash,
+            created_at=_utc(row.created_at),
+        )
 
     async def create_user_with_oauth(
         self,
@@ -360,4 +380,9 @@ class PostgresOAuthIdentityRepository:
         self._session.add(link)
         self._session.add(outbox)
         await self._session.commit()
-        return UserRecord(id=user.id, username=user.username, password_hash=user.password_hash)
+        return UserRecord(
+            id=user.id,
+            username=user.username,
+            password_hash=user.password_hash,
+            created_at=_utc(user.created_at),
+        )
