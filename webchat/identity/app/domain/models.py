@@ -31,6 +31,23 @@ class OutboxEventRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class OAuthFlowRecord:
+    id: str
+    state_hash: str
+    code_verifier: str
+    nonce: str
+    expires_at: datetime
+    consumed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleUserInfo:
+    sub: str
+    email: str
+    email_verified: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ErrorFieldDetail:
     field: str
     reason: str

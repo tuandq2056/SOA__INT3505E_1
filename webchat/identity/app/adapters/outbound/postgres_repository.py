@@ -8,8 +8,20 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.models import DomainError, OutboxEventRecord, RefreshTokenRecord, UserRecord
-from app.models import IdentityOutboxModel, RefreshTokenModel, UserModel
+from app.domain.models import (
+    DomainError,
+    OAuthFlowRecord,
+    OutboxEventRecord,
+    RefreshTokenRecord,
+    UserRecord,
+)
+from app.models import (
+    IdentityOutboxModel,
+    OAuthFlowModel,
+    OAuthIdentityModel,
+    RefreshTokenModel,
+    UserModel,
+)
 
 
 def _utc(dt: datetime | None) -> datetime | None:
@@ -233,3 +245,119 @@ class PostgresOutboxRepository:
         result = await self._session.execute(stmt)
         await self._session.commit()
         return int(result.rowcount or 0)
+
+
+class PostgresOAuthFlowRepository:
+    """Outbound persistence adapter for single-use OAuth state and PKCE verifier."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create_flow(
+        self,
+        state_hash: str,
+        code_verifier: str,
+        nonce: str,
+        expires_at: datetime,
+    ) -> OAuthFlowRecord:
+        row = OAuthFlowModel(
+            id=str(uuid.uuid4()),
+            state_hash=state_hash,
+            code_verifier=code_verifier,
+            nonce=nonce,
+            expires_at=_utc(expires_at),
+        )
+        self._session.add(row)
+        await self._session.commit()
+        return OAuthFlowRecord(
+            id=row.id,
+            state_hash=row.state_hash,
+            code_verifier=row.code_verifier,
+            nonce=row.nonce,
+            expires_at=_utc(row.expires_at),  # type: ignore[arg-type]
+            consumed_at=None,
+        )
+
+    async def consume_flow(self, state_hash: str, now: datetime) -> OAuthFlowRecord | None:
+        utc_now = _utc(now)
+        stmt = (
+            update(OAuthFlowModel)
+            .where(
+                OAuthFlowModel.state_hash == state_hash,
+                OAuthFlowModel.consumed_at.is_(None),
+            )
+            .values(consumed_at=utc_now)
+        )
+        result = await self._session.execute(stmt)
+        if result.rowcount != 1:
+            await self._session.rollback()
+            return None
+        row = (
+            await self._session.execute(
+                select(OAuthFlowModel).where(OAuthFlowModel.state_hash == state_hash)
+            )
+        ).scalar_one()
+        await self._session.commit()
+        return OAuthFlowRecord(
+            id=row.id,
+            state_hash=row.state_hash,
+            code_verifier=row.code_verifier,
+            nonce=row.nonce,
+            expires_at=_utc(row.expires_at),  # type: ignore[arg-type]
+            consumed_at=_utc(row.consumed_at),
+        )
+
+
+class PostgresOAuthIdentityRepository:
+    """Outbound persistence adapter linking external OAuth accounts to users."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_user_by_provider(
+        self, provider: str, provider_user_id: str
+    ) -> UserRecord | None:
+        stmt = (
+            select(UserModel)
+            .join(OAuthIdentityModel, OAuthIdentityModel.user_id == UserModel.id)
+            .where(
+                OAuthIdentityModel.provider == provider,
+                OAuthIdentityModel.provider_user_id == provider_user_id,
+            )
+        )
+        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        return UserRecord(id=row.id, username=row.username, password_hash=row.password_hash)
+
+    async def create_user_with_oauth(
+        self,
+        provider: str,
+        provider_user_id: str,
+        email: str,
+        username: str,
+    ) -> UserRecord:
+        user_id = str(uuid.uuid4())
+        user = UserModel(
+            id=user_id,
+            username=username,
+            password_hash="!oauth_only",
+        )
+        link = OAuthIdentityModel(
+            id=str(uuid.uuid4()),
+            provider=provider,
+            provider_user_id=provider_user_id,
+            user_id=user_id,
+            email=email,
+        )
+        outbox = IdentityOutboxModel(
+            id=str(uuid.uuid4()),
+            event_type="identity.user.created",
+            aggregate_id=user_id,
+            payload_json=json.dumps({"id": user_id, "username": username}),
+        )
+        self._session.add(user)
+        self._session.add(link)
+        self._session.add(outbox)
+        await self._session.commit()
+        return UserRecord(id=user.id, username=user.username, password_hash=user.password_hash)

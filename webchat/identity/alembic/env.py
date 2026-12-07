@@ -7,7 +7,13 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.config import get_settings
 from app.db import Base
-from app.models import IdentityOutboxModel, RefreshTokenModel, UserModel  # noqa: F401
+from app.models import (  # noqa: F401
+    IdentityOutboxModel,
+    OAuthFlowModel,
+    OAuthIdentityModel,
+    RefreshTokenModel,
+    UserModel,
+)
 
 config = context.config
 if config.config_file_name is not None:

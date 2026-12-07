@@ -3,7 +3,51 @@
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.domain.models import OutboxEventRecord, RefreshTokenRecord, UserRecord
+from app.domain.models import (
+    GoogleUserInfo,
+    OAuthFlowRecord,
+    OutboxEventRecord,
+    RefreshTokenRecord,
+    UserRecord,
+)
+
+
+class OAuthFlowRepositoryPort(Protocol):
+    """Outbound port for single-use OAuth state and PKCE verifier storage."""
+
+    async def create_flow(
+        self,
+        state_hash: str,
+        code_verifier: str,
+        nonce: str,
+        expires_at: datetime,
+    ) -> OAuthFlowRecord: ...
+
+    async def consume_flow(self, state_hash: str, now: datetime) -> OAuthFlowRecord | None: ...
+
+
+class OAuthIdentityRepositoryPort(Protocol):
+    """Outbound port linking external OAuth subjects (Google sub) to local users."""
+
+    async def get_user_by_provider(
+        self, provider: str, provider_user_id: str
+    ) -> UserRecord | None: ...
+
+    async def create_user_with_oauth(
+        self,
+        provider: str,
+        provider_user_id: str,
+        email: str,
+        username: str,
+    ) -> UserRecord: ...
+
+
+class GoogleOAuthClientPort(Protocol):
+    """Outbound port for exchanging authorization codes with Google OAuth/OIDC."""
+
+    def build_authorize_url(self, *, state: str, nonce: str, code_challenge: str) -> str: ...
+
+    async def exchange_code(self, *, code: str, code_verifier: str) -> GoogleUserInfo: ...
 
 
 class OutboxRepositoryPort(Protocol):

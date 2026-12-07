@@ -28,6 +28,19 @@ def hash_refresh_token(raw_token: str, pepper: str) -> str:
     ).hexdigest()
 
 
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate a RFC 7636 PKCE (code_verifier, S256 code_challenge) pair."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def generate_oauth_token(nbytes: int = 32) -> str:
+    """Generate a random URL-safe state or nonce value for OAuth flows."""
+    return secrets.token_urlsafe(nbytes)
+
+
 def hash_password(password: str) -> str:
     """Hash a password using PBKDF2-HMAC-SHA256 with a random 16-byte salt."""
     salt = os.urandom(16)
