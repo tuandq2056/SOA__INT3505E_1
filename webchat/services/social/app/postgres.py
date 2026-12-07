@@ -224,25 +224,6 @@ class Postgres:
         )
         return conversation_id
 
-    async def get_direct_conversation(self, conversation_id, viewer_id):
-        row = await self.pool.fetchrow(
-            """
-            SELECT c.id, c.created_at, peer.id AS peer_id, peer.username AS peer_name
-            FROM social.conversations c
-            JOIN social.conversation_members m ON m.conversation_id = c.id
-            JOIN social.users peer ON peer.id = m.user_id
-            WHERE c.id = $1 AND m.user_id != $2
-            """,
-            conversation_id,
-            viewer_id,
-        )
-        return {
-            "id": str(row["id"]),
-            "type": "direct",
-            "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
-            "created_at": to_utc_text(row["created_at"]),
-        }
-
     async def get_type_if_member(self, conversation_id, member_id):
         conversation_type = await self.pool.fetchval(
             """

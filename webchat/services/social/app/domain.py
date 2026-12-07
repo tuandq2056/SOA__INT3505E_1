@@ -45,10 +45,6 @@ def invalid_cursor():
     return SocialError("INVALID_CURSOR", 422, "Con trỏ phân trang không hợp lệ.")
 
 
-def todo(issue):
-    return SocialError("NOT_IMPLEMENTED", 501, "Chưa làm (" + issue + ").")
-
-
 @dataclass
 class User:
     id: UUID

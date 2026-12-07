@@ -17,8 +17,6 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | #14 SOC5 danh sách hội thoại | Xong |
 | #15 SOC6 API nội bộ kiểm tra quyền | Xong |
 
-Endpoint chưa làm trả `501 NOT_IMPLEMENTED`.
-
 ## Cấu trúc
 
 ```text

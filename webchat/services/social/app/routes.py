@@ -232,7 +232,8 @@ async def put_direct_conversation(
                 conversation_id = await store.create_direct_conversation(db, caller.id, friend_id)
                 created = True
 
-    conversation = await store.get_direct_conversation(conversation_id, caller.id)
+    row = await store.get_conversation(store.pool, conversation_id, caller.id)
+    conversation = conversation_to_json(row)
     if created:
         return JSONResponse(conversation, status_code=201)
     return conversation
