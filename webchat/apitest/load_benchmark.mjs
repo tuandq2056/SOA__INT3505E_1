@@ -332,7 +332,7 @@ async function runBenchmarkWorkload(hub, rooms) {
               `/api/v1/conversations/${room.roomId}/read-state`,
               {
                 token: room.peerToken,
-                body: { last_read_seq: LOAD_MSGS_PER_ROOM },
+                body: { through_seq: LOAD_MSGS_PER_ROOM },
                 expectedStatus: [200],
               }
             );
