@@ -66,7 +66,7 @@ services:
 
   identity:
     build:
-      context: ./identity
+      context: ./services/identity
     environment:
       DATABASE_URL: postgresql+asyncpg://identity:${POSTGRES_PASSWORD:-webchat_dev_password}@identity-db:5432/identity
       JWT_SECRET: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}

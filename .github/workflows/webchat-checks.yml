@@ -47,7 +47,7 @@ jobs:
 
       - name: Backend lint and unit tests
         run: |
-          for dir in identity social chat; do
+          for dir in services/identity; do
             if [ -d "$dir/tests" ] && [ -f "$dir/requirements.txt" ]; then
               echo "::group::$dir"
               if [ -f "$dir/requirements-dev.txt" ]; then

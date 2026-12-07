@@ -12,7 +12,7 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 | Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Đã hoàn thiện, bundle sạch |
 | Tài liệu thiết kế, báo cáo chất lượng & vòng đời API | Trong `docs/` (xem [Identity & Infra Quality Report](docs/report/Identity_Infra_Quality_Report.md)) |
 | Infra & Gateway (`webchat/docker-compose.yml`, `webchat/gateway`) | Đã triển khai: Nginx `:8080`, PostgreSQL riêng 3 DB, Redis 7, MinIO |
-| Identity Service (`webchat/identity`) | Đã hoàn thiện: Auth JWT + Refresh Rotation, Google OAuth PKCE, Outbox, `/v2/users/me`, `/healthz/ready`, `/metrics` (42/42 tests, 88% coverage) |
+| Identity Service (`webchat/services/identity`) | Đã hoàn thiện: Auth JWT + Refresh Rotation, Google OAuth PKCE, Outbox, `/v2/users/me`, `/healthz/ready`, `/metrics` (42/42 tests, 88% coverage) |
 | Social Service (`webchat/services/social`) | Đã triển khai: kết bạn, direct/group chat, internal permissions API |
 | Chat Service (`webchat/services/chat`) | Đã triển khai: lịch sử `seq`, attachments MinIO, read-state, WebSocket `/ws/v1/chat` *(riêng `/messages/search` và `/unread-summary` đang tiếp tục hoàn thiện)* |
 | Web Frontend (`webchat/web`) | React/TypeScript/Vite + Dockerfile: 103/103 unit tests (Vitest) + Playwright E2E |
@@ -31,8 +31,8 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 └── webchat/
     ├── contracts/                  # openapi.yaml (29 ops), asyncapi.yaml, check_shared.py
     ├── gateway/                    # Nginx API Gateway (rate limit, security headers, keepalive)
-    ├── identity/                   # Identity Service (Hexagonal, FastAPI, Alembic, pytest + Schemathesis)
     ├── services/
+    │   ├── identity/               # Identity Service (Hexagonal, FastAPI, Alembic, pytest + Schemathesis)
     │   ├── chat/                   # Chat Service (REST + WebSocket + MinIO)
     │   └── social/                 # Social Service (Friends, Conversations, Internal Permissions)
     ├── apitest/                    # Newman, Schemathesis, k6, OWASP probe, Chaos & Perf scripts

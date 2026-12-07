@@ -120,7 +120,7 @@ test-e2e:
 	cd webchat && RUN_FULL_E2E=1 RUN_UI_E2E=1 START_COMPOSE=0 BASE_URL=http://127.0.0.1:$(GATEWAY_PORT) ./apitest/run.sh
 
 test-identity-unit:
-	cd webchat/identity && ruff check . && python3 -m pytest -v
+	cd webchat/services/identity && ruff check . && python3 -m pytest -v
 
 test-identity-fuzz:
 	schemathesis --config-file webchat/apitest/schemathesis.toml run webchat/contracts/openapi.yaml \

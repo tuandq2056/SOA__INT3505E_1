@@ -30,7 +30,7 @@
 ### 2.1 Tổng hợp Test Suite Identity (`pytest --cov=app`)
 Lệnh đo thực tế:
 ```bash
-pytest --cov=app --cov-report=term-missing -v webchat/identity/tests
+pytest --cov=app --cov-report=term-missing -v webchat/services/identity/tests
 ```
 - **Tổng số test Identity:** **42 / 42 PASSED** (0 failed, 0 skipped, `12.34s`).
 - **Code Coverage:** **88%** (`1,310` statements, `151` missed):
@@ -42,8 +42,8 @@ pytest --cov=app --cov-report=term-missing -v webchat/identity/tests
 ### 2.2 Các lớp kiểm thử chuyên sâu đã chạy
 | Lớp kiểm thử | Công cụ | Kết quả đo được |
 |---|---|---|
-| Contract & Architecture rules | `check_domain_rules.py`, `check_shared.py` | **PASSED** (`9` domain files, `29` unique operations, `additionalProperties: false`) |
-| Lint | `ruff check webchat/identity` | **All checks passed** |
+| Contract & Architecture rules | `check_domain_rules.py`, `check_shared.py` | **PASSED** (`29` unique operations, `additionalProperties: false`) |
+| Lint | `ruff check webchat/services/identity` | **All checks passed** |
 | Contract Fuzzing | **Schemathesis 4.33.4** (`--checks all`, cả khi Google tắt `501` và bật) + **Hypothesis** | **PASSED** (0 server errors `500`, zero secret/traceback leaks) |
 | Concurrency & Race | `pytest-asyncio` (`50x` case-insensitive `register`, `20x` `refresh` race, `20x` OAuth `state` race) | **PASSED** (chỉ 1 winner, 0 duplicate/hijack) |
 | Live OWASP & Security Probe | `node webchat/apitest/security_identity_probe.mjs` | **EXIT 0 (`SECURITY_IDENTITY_PROBE_OK`)** |
