@@ -4,7 +4,10 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.outbound.google_oauth_adapter import HttpGoogleOAuthClient
 from app.adapters.outbound.postgres_repository import (
+    PostgresOAuthFlowRepository,
+    PostgresOAuthIdentityRepository,
     PostgresRefreshTokenRepository,
     PostgresUserRepository,
 )
@@ -23,6 +26,9 @@ from app.application.use_cases import (
 from app.config import Settings
 from app.domain.models import DomainError, UserRecord
 from app.domain.ports import (
+    GoogleOAuthClientPort,
+    OAuthFlowRepositoryPort,
+    OAuthIdentityRepositoryPort,
     PasswordHasherPort,
     RefreshTokenRepositoryPort,
     TokenProviderPort,
@@ -100,10 +106,57 @@ def get_revoke_use_case(
     return RevokeTokensUseCase(tokens=tokens, refresh_repo=refresh_repo)
 
 
+def get_oauth_flow_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> OAuthFlowRepositoryPort:
+    return PostgresOAuthFlowRepository(session)
+
+
+def get_oauth_identity_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> OAuthIdentityRepositoryPort:
+    return PostgresOAuthIdentityRepository(session)
+
+
+def get_google_oauth_client(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> GoogleOAuthClientPort | None:
+    override = getattr(request.app.state, "google_oauth_client", None)
+    if override is not None:
+        return override
+    if (
+        not settings.google_oauth_enabled
+        or not settings.google_client_id
+        or not settings.google_client_secret
+    ):
+        return None
+    return HttpGoogleOAuthClient(
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret,
+        redirect_uri=settings.google_redirect_uri,
+    )
+
+
 def get_google_oauth_use_case(
     settings: Annotated[Settings, Depends(get_app_settings)],
+    tokens: Annotated[TokenProviderPort, Depends(get_token_provider)],
+    refresh_repo: Annotated[RefreshTokenRepositoryPort, Depends(get_refresh_token_repository)],
+    flow_repo: Annotated[OAuthFlowRepositoryPort, Depends(get_oauth_flow_repository)],
+    oauth_identity_repo: Annotated[
+        OAuthIdentityRepositoryPort, Depends(get_oauth_identity_repository)
+    ],
+    google_client: Annotated[GoogleOAuthClientPort | None, Depends(get_google_oauth_client)],
 ) -> GoogleOAuthUseCase:
-    return GoogleOAuthUseCase(enabled=settings.google_oauth_enabled)
+    return GoogleOAuthUseCase(
+        enabled=settings.google_oauth_enabled,
+        cookie_secret=settings.jwt_secret,
+        flow_repo=flow_repo,
+        oauth_identity_repo=oauth_identity_repo,
+        google_client=google_client,
+        tokens=tokens,
+        refresh_repo=refresh_repo,
+    )
 
 
 def get_lookup_username_use_case(

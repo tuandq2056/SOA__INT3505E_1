@@ -73,7 +73,11 @@ services:
       SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
       JWT_ISSUER: ${JWT_ISSUER:-webchat-identity}
       REDIS_URL: redis://redis:6379/0
-      GOOGLE_OAUTH_ENABLED: "false"
+      GOOGLE_OAUTH_ENABLED: ${GOOGLE_OAUTH_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/api/v1/auth/google/callback}
+      GOOGLE_COOKIE_SECURE: ${GOOGLE_COOKIE_SECURE:-true}
     depends_on:
       identity-db:
         condition: service_healthy

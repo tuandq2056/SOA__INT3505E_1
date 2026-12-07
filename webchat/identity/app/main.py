@@ -157,7 +157,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if exc.fields
             else None
         )
-        return _error_response(request_id, exc.status_code, exc.code, exc.message, fields)
+        response = _error_response(request_id, exc.status_code, exc.code, exc.message, fields)
+        if exc.code == "OAUTH_STATE_INVALID":
+            response.delete_cookie(
+                key="wc_google_flow",
+                path="/api/v1/auth/google",
+                httponly=True,
+                secure=resolved_settings.google_cookie_secure,
+                samesite="lax",
+            )
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

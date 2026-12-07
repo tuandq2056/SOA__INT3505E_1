@@ -1,7 +1,10 @@
 """Identity application use cases covering IDN1 (Auth & JWT/Refresh) and IDN2 (Profile & Lookup)."""
 
+import hmac
 import json
 import logging
+import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -9,12 +12,16 @@ from datetime import UTC, datetime, timedelta
 from app.domain.models import DomainError, UserRecord
 from app.domain.ports import (
     EventBrokerPort,
+    GoogleOAuthClientPort,
+    OAuthFlowRepositoryPort,
+    OAuthIdentityRepositoryPort,
     OutboxRepositoryPort,
     PasswordHasherPort,
     RefreshTokenRepositoryPort,
     TokenProviderPort,
     UserRepositoryPort,
 )
+from app.domain.security import generate_oauth_token, generate_pkce_pair, sign_jwt, verify_jwt
 from app.domain.validation import normalize_username, validate_password
 
 _auth_logger = logging.getLogger("identity.auth")
@@ -213,11 +220,38 @@ class RevokeTokensUseCase:
         return await self._refresh_repo.revoke_family(record.family_id, now)
 
 
-class GoogleOAuthUseCase:
-    """IDN1: Optional Google OAuth flow (returns 501 GOOGLE_DISABLED when disabled)."""
+def _derive_google_username(email: str) -> str:
+    local = email.split("@", 1)[0].lower()
+    cleaned = re.sub(r"[^a-z0-9_]", "_", local).strip("_")
+    base = (cleaned or "user")[:24]
+    if len(base) < 3:
+        base = f"user_{base}".strip("_")
+    return f"{base}_{secrets.token_hex(3)}"[:32]
 
-    def __init__(self, enabled: bool) -> None:
+
+class GoogleOAuthUseCase:
+    """IDN1/IDN3: Google OAuth 2.0 Authorization Code + PKCE S256 + single-use state."""
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        cookie_secret: str = "",
+        flow_repo: OAuthFlowRepositoryPort | None = None,
+        oauth_identity_repo: OAuthIdentityRepositoryPort | None = None,
+        google_client: GoogleOAuthClientPort | None = None,
+        tokens: TokenProviderPort | None = None,
+        refresh_repo: RefreshTokenRepositoryPort | None = None,
+        flow_ttl_seconds: int = 300,
+    ) -> None:
         self._enabled = enabled
+        self._cookie_secret = cookie_secret
+        self._flow_repo = flow_repo
+        self._oauth_identity_repo = oauth_identity_repo
+        self._google_client = google_client
+        self._tokens = tokens
+        self._refresh_repo = refresh_repo
+        self._flow_ttl_seconds = flow_ttl_seconds
 
     def ensure_enabled(self) -> None:
         if not self._enabled:
@@ -226,10 +260,137 @@ class GoogleOAuthUseCase:
                 message="Đăng nhập Google chưa được bật.",
                 status_code=501,
             )
-        raise DomainError(
-            code="GOOGLE_DISABLED",
-            message="Đăng nhập Google chưa được bật.",
-            status_code=501,
+
+    async def start_flow(self) -> tuple[str, str]:
+        self.ensure_enabled()
+        if self._google_client is None or self._flow_repo is None or self._tokens is None:
+            raise DomainError(
+                code="GOOGLE_UNAVAILABLE",
+                message="Cấu hình đăng nhập Google chưa đầy đủ.",
+                status_code=503,
+            )
+
+        state = generate_oauth_token(32)
+        nonce = generate_oauth_token(24)
+        code_verifier, code_challenge = generate_pkce_pair()
+        state_hash = self._tokens.hash_refresh_token(state)
+
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=self._flow_ttl_seconds)
+        await self._flow_repo.create_flow(
+            state_hash=state_hash,
+            code_verifier=code_verifier,
+            nonce=nonce,
+            expires_at=expires_at,
+        )
+
+        now_ts = int(now.timestamp())
+        flow_cookie = sign_jwt(
+            {
+                "sub": state_hash,
+                "state": state,
+                "aud": "google-oauth-flow",
+                "iss": "webchat-identity",
+                "iat": now_ts,
+                "exp": now_ts + self._flow_ttl_seconds,
+            },
+            self._cookie_secret,
+        )
+        authorize_url = self._google_client.build_authorize_url(
+            state=state,
+            nonce=nonce,
+            code_challenge=code_challenge,
+        )
+        return authorize_url, flow_cookie
+
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        state: str,
+        cookie_value: str | None,
+    ) -> AuthSession:
+        self.ensure_enabled()
+        if (
+            self._google_client is None
+            or self._flow_repo is None
+            or self._oauth_identity_repo is None
+            or self._tokens is None
+            or self._refresh_repo is None
+        ):
+            raise DomainError(
+                code="GOOGLE_UNAVAILABLE",
+                message="Cấu hình đăng nhập Google chưa đầy đủ.",
+                status_code=503,
+            )
+
+        if not cookie_value or not state:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "Trạng thái đăng nhập Google không hợp lệ.",
+                400,
+            )
+
+        try:
+            claims = verify_jwt(
+                cookie_value,
+                secret=self._cookie_secret,
+                expected_audience="google-oauth-flow",
+                expected_issuer="webchat-identity",
+            )
+        except DomainError as exc:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "Phiên xác thực Google đã hết hạn hoặc không hợp lệ.",
+                400,
+            ) from exc
+
+        cookie_state = claims.get("state")
+        if not isinstance(cookie_state, str) or not hmac.compare_digest(cookie_state, state):
+            raise DomainError("OAUTH_STATE_INVALID", "State OAuth không khớp.", 400)
+
+        now = datetime.now(UTC)
+        state_hash = self._tokens.hash_refresh_token(state)
+        flow = await self._flow_repo.consume_flow(state_hash, now)
+        if flow is None or _ensure_utc(flow.expires_at) <= now:
+            raise DomainError(
+                "OAUTH_STATE_INVALID",
+                "State OAuth đã được sử dụng hoặc đã hết hạn.",
+                400,
+            )
+
+        google_user = await self._google_client.exchange_code(
+            code=code,
+            code_verifier=flow.code_verifier,
+        )
+
+        user = await self._oauth_identity_repo.get_user_by_provider("google", google_user.sub)
+        if user is None:
+            candidate_username = _derive_google_username(google_user.email)
+            user = await self._oauth_identity_repo.create_user_with_oauth(
+                provider="google",
+                provider_user_id=google_user.sub,
+                email=google_user.email,
+                username=candidate_username,
+            )
+
+        access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
+        refresh_token = self._tokens.generate_refresh_token()
+        refresh_hash = self._tokens.hash_refresh_token(refresh_token)
+        refresh_ttl = self._tokens.refresh_token_ttl_seconds
+        await self._refresh_repo.create_token(
+            user_id=user.id,
+            family_id=str(uuid.uuid4()),
+            token_hash=refresh_hash,
+            expires_at=now + timedelta(seconds=refresh_ttl),
+        )
+        return AuthSession(
+            access_token=access_token,
+            token_type="Bearer",
+            expires_in=self._tokens.token_ttl_seconds,
+            user=user,
+            refresh_token=refresh_token,
+            refresh_expires_in=refresh_ttl,
         )
 
 

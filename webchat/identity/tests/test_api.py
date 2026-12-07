@@ -300,3 +300,172 @@ async def test_refresh_token_rotation_reuse_detection_and_logout_revoke(client, 
     assert ref_after_revoke.status_code == 401
 
 
+async def test_google_oauth_protocol_flow_pkce_cookie_and_single_use_state(tmp_path: Path):
+    import base64
+    import hashlib
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+    from httpx import ASGITransport, AsyncClient
+
+    from app.adapters.outbound.google_oauth_adapter import HttpGoogleOAuthClient
+
+    db_file = tmp_path / "google_oauth.db"
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        jwt_secret="google-test-secret-32bytes-minimum",
+        service_jwt_secret="google-service-secret",
+        google_oauth_enabled=True,
+        google_client_id="test-google-client-id",
+        google_client_secret="test-google-client-secret",
+        google_redirect_uri="https://webchat.example.com/api/v1/auth/google/callback",
+        google_cookie_secure=True,
+        auto_create_tables=False,
+    )
+    engine = create_async_engine(settings.database_url, future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+
+    captured_verifiers: list[str] = []
+    next_mode = {"status": "ok"}
+
+    def mock_google_handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == "https://oauth2.googleapis.com/token":
+            if next_mode["status"] == "unavailable":
+                return httpx.Response(503, json={"error": "temporarily_unavailable"})
+            if next_mode["status"] == "bad_code":
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            body_text = request.content.decode("utf-8")
+            form = parse_qs(body_text)
+            captured_verifiers.append(form["code_verifier"][0])
+            return httpx.Response(
+                200,
+                json={"access_token": "goog-access-tok", "token_type": "Bearer"},
+            )
+        if str(request.url) == "https://openidconnect.googleapis.com/v1/userinfo":
+            return httpx.Response(
+                200,
+                json={
+                    "sub": "google-sub-999",
+                    "email": "Tuan.Dev@gmail.com",
+                    "email_verified": True,
+                },
+            )
+        return httpx.Response(404)
+
+    app = create_app(settings)
+    app.state.google_oauth_client = HttpGoogleOAuthClient(
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret,
+        redirect_uri=settings.google_redirect_uri,
+        transport=httpx.MockTransport(mock_google_handler),
+    )
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="https://webchat.example.com",
+            follow_redirects=False,
+        ) as ac:
+            # 1. Start returns 302 with PKCE S256 & HttpOnly Secure SameSite=Lax cookie
+            start1 = await ac.get("/api/v1/auth/google/start")
+            assert start1.status_code == 302
+            loc = urlparse(start1.headers["location"])
+            assert loc.scheme == "https" and loc.netloc == "accounts.google.com"
+            qs = parse_qs(loc.query)
+            assert qs["client_id"] == ["test-google-client-id"]
+            assert qs["response_type"] == ["code"]
+            assert qs["code_challenge_method"] == ["S256"]
+            assert qs["state"][0]
+            challenge1 = qs["code_challenge"][0]
+
+            set_cookie = start1.headers["set-cookie"]
+            assert "wc_google_flow=" in set_cookie
+            assert "HttpOnly" in set_cookie
+            assert "Secure" in set_cookie
+            assert "SameSite=lax" in set_cookie or "SameSite=Lax" in set_cookie
+            assert "Path=/api/v1/auth/google" in set_cookie
+
+            # Mismatched state -> 400 OAUTH_STATE_INVALID
+            bad_state = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "auth-code-1", "state": "wrong-state"},
+            )
+            assert bad_state.status_code == 400
+            assert bad_state.json()["error"]["code"] == "OAUTH_STATE_INVALID"
+
+            # Re-start fresh flow for valid exchange
+            start2 = await ac.get("/api/v1/auth/google/start")
+            qs2 = parse_qs(urlparse(start2.headers["location"]).query)
+            state2 = qs2["state"][0]
+            challenge2 = qs2["code_challenge"][0]
+
+            ex_ok = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "auth-code-2", "state": state2},
+            )
+            assert ex_ok.status_code == 200
+            tok = ex_ok.json()
+            assert tok["token_type"] == "Bearer"
+            assert tok["access_token"] and tok["refresh_token"]
+            assert tok["user"]["username"].startswith("tuan_dev_")
+            # Verify PKCE S256 verifier sent to Google matches challenge2 from /start!
+            digest = hashlib.sha256(captured_verifiers[-1].encode("ascii")).digest()
+            expected_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+            assert expected_challenge == challenge2
+
+            # Cookie was cleared on exchange
+            cleared_cookie = ex_ok.headers["set-cookie"]
+            assert "Max-Age=0" in cleared_cookie or 'wc_google_flow=""' in cleared_cookie
+
+            # Reusing state2 even with a saved cookie must fail (single-use state in DB!)
+            ac.cookies.set(
+                "wc_google_flow",
+                start2.cookies["wc_google_flow"],
+                domain="webchat.example.com",
+                path="/api/v1/auth/google",
+            )
+            replay = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "auth-code-2", "state": state2},
+            )
+            assert replay.status_code == 400
+            assert replay.json()["error"]["code"] == "OAUTH_STATE_INVALID"
+
+            # Logging in a second time with same Google sub maps to the EXACT same user_id
+            start3 = await ac.get("/api/v1/auth/google/start")
+            state3 = parse_qs(urlparse(start3.headers["location"]).query)["state"][0]
+            ex_again = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "auth-code-3", "state": state3},
+            )
+            assert ex_again.status_code == 200
+            assert ex_again.json()["user"]["id"] == tok["user"]["id"]
+
+            # Bad code from Google -> 401 GOOGLE_CODE_INVALID
+            start4 = await ac.get("/api/v1/auth/google/start")
+            state4 = parse_qs(urlparse(start4.headers["location"]).query)["state"][0]
+            next_mode["status"] = "bad_code"
+            bad_code = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "expired-code", "state": state4},
+            )
+            assert bad_code.status_code == 401
+            assert bad_code.json()["error"]["code"] == "GOOGLE_CODE_INVALID"
+
+            # Google 5xx outage -> 503 GOOGLE_UNAVAILABLE
+            start5 = await ac.get("/api/v1/auth/google/start")
+            state5 = parse_qs(urlparse(start5.headers["location"]).query)["state"][0]
+            next_mode["status"] = "unavailable"
+            outage = await ac.post(
+                "/api/v1/auth/google/exchange",
+                json={"code": "code-5", "state": state5},
+            )
+            assert outage.status_code == 503
+            assert outage.json()["error"]["code"] == "GOOGLE_UNAVAILABLE"
+
+            assert challenge1 != challenge2
+
+
+
