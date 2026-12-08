@@ -533,3 +533,29 @@ test('clears unread highlight border when dismissing summary or leaving and reop
   await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
   await expect(page.getByTestId('unread-divider')).toBeHidden();
 });
+
+test('supports Google OAuth disabled error and callback exchange sign-in', async ({ page }) => {
+  await backendHarness(page);
+  await page.route('**/api/v1/auth/google/start', route =>
+    route.fulfill({
+      status: 501,
+      json: { error: { code: 'GOOGLE_DISABLED', message: 'Disabled' } },
+    }),
+  );
+
+  await page.goto('/#/login');
+  await page.getByTestId('google-login-button').click();
+  await expect(page.getByRole('alert')).toContainText('Đăng nhập Google chưa được bật trên máy chủ.');
+
+  let exchangedPayload: { code?: string; state?: string } | null = null;
+  await page.route('**/api/v1/auth/google/exchange', async route => {
+    exchangedPayload = route.request().postDataJSON() as { code?: string; state?: string };
+    await route.fulfill({
+      json: { access_token: 'live-token', token_type: 'Bearer', expires_in: 3600, user: long },
+    });
+  });
+
+  await page.goto('/auth/google/callback?code=demo-code&state=demo-state');
+  await expect(page.getByTestId('conversation-panel')).toBeVisible();
+  expect(exchangedPayload).toEqual({ code: 'demo-code', state: 'demo-state' });
+});
