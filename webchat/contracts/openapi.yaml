@@ -1218,6 +1218,43 @@ paths:
         '503':
           $ref: '#/components/responses/ChatServiceUnavailable'
 
+  /api/v1/conversations/{conversation_id}/read-state/open:
+    post:
+      tags: [Chat]
+      operationId: openConversationReadState
+      summary: Capture unread messages and mark the conversation as read
+      description: Reusing a visit_id returns its original unread count and the current read state.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationVisit' }
+      responses:
+        '200':
+          description: Current read state and the number of eligible text and voice messages at entry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenReadState' }
+              examples:
+                openedUnread:
+                  value: { last_read_seq: 12, latest_seq: 12, unread_text_count: 0, opened_unread_count: 1 }
+                openedEmpty:
+                  value: { last_read_seq: 0, latest_seq: 0, unread_text_count: 0, opened_unread_count: 0 }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: CONVERSATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/ChatServiceUnavailable'
+
   /api/v1/conversations/{conversation_id}/read-state:
     get:
       tags: [Chat]
@@ -1312,16 +1349,63 @@ paths:
         '503':
           $ref: '#/components/responses/ChatServiceUnavailable'
 
+  /api/v1/conversations/{conversation_id}/summary:
+    post:
+      tags: [Chat]
+      operationId: createConversationSummary
+      summary: Summarize text and voice messages within a time range
+      description: |
+        Includes all senders and read states in [start_at, end_before). Selects the newest
+        limit text or voice messages by send time, breaking ties by seq, and summarizes in chronological order.
+        Voice recordings are transcribed locally. An empty range or silent audio alone skips the LLM call. The read marker is preserved.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SummaryRange' }
+      responses:
+        '200':
+          description: Summary and the number of older matching messages omitted by the limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageSummary' }
+              examples:
+                ready:
+                  value: { status: ready, summary: "Nhóm họp lúc 14h.", source_count: 2, omitted_count: 0 }
+                empty:
+                  value: { status: empty, summary: null, source_count: 0, omitted_count: 0 }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: CONVERSATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: SUMMARY_UNAVAILABLE, SOCIAL_UNAVAILABLE, or CHAT_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/conversations/{conversation_id}/unread-summary:
     post:
       tags: [Chat]
       operationId: createUnreadSummary
-      summary: Summarize unread text from other people
+      summary: Summarize unread text and voice messages from other people
       description: |
-        Fixes the read marker and `snapshot_seq`, filters text from other users in the open range, and
-        sends at most the newest 100 messages to the LLM in ascending `seq`. Never moves the read
-        marker. No body. When no eligible message exists, returns `status=empty` without calling the
-        LLM.
+        Summarizes up to 100 latest incoming text or voice messages unread at entry, in ascending seq.
+        With no body, uses the latest visit for this member, or current unread text and voice messages before their first visit.
+        An unknown visit returns 404. Empty ranges skip the LLM.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationVisit' }
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/ConversationId'
@@ -1368,7 +1452,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
-          description: CONVERSATION_NOT_FOUND
+          description: CONVERSATION_NOT_FOUND or NOT_FOUND for an unknown visit.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1900,6 +1984,23 @@ components:
         latest_seq: { type: integer, format: int64, minimum: 0 }
         unread_text_count: { type: integer, minimum: 0 }
 
+    ConversationVisit:
+      type: object
+      additionalProperties: false
+      required: [visit_id]
+      properties:
+        visit_id: { type: string, format: uuid }
+
+    OpenReadState:
+      type: object
+      additionalProperties: false
+      required: [last_read_seq, latest_seq, unread_text_count, opened_unread_count]
+      properties:
+        last_read_seq: { type: integer, format: int64, minimum: 0 }
+        latest_seq: { type: integer, format: int64, minimum: 0 }
+        unread_text_count: { type: integer, minimum: 0 }
+        opened_unread_count: { type: integer, minimum: 0 }
+
     ReadStateUpdate:
       type: object
       additionalProperties: false
@@ -1914,6 +2015,25 @@ components:
       properties:
         can_read: { type: boolean }
         can_send: { type: boolean }
+
+    SummaryRange:
+      type: object
+      additionalProperties: false
+      required: [start_at, end_before]
+      properties:
+        start_at: { type: string, format: date-time, description: Inclusive instant with a UTC offset. }
+        end_before: { type: string, format: date-time, description: Exclusive instant after start_at with a UTC offset. }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 100 }
+
+    MessageSummary:
+      type: object
+      additionalProperties: false
+      required: [status, summary, source_count, omitted_count]
+      properties:
+        status: { type: string, enum: [ready, empty] }
+        summary: { type: [string, 'null'] }
+        source_count: { type: integer, minimum: 0, maximum: 100 }
+        omitted_count: { type: integer, minimum: 0 }
 
     UnreadSummary:
       type: object

@@ -42,16 +42,34 @@ export interface FriendRequest {
   created_at: string
 }
 
-export type Conversation =
-  | DirectConversation
-  | {
-      id: string
-      type: 'group'
-      name: string
-      created_by: PublicUser
-      member_count: number
-      created_at: string
-    }
+export interface GroupConversation {
+  id: string
+  type: 'group'
+  name: string
+  created_by: PublicUser
+  member_count: number
+  created_at: string
+}
+
+export type Conversation = DirectConversation | GroupConversation
+
+export interface GroupCreateInput {
+  name: string
+  member_ids: string[]
+}
+
+export type AttachmentKind = 'audio' | 'file'
+
+export type OutgoingContent =
+  | { type: 'text'; text: string }
+  | { type: AttachmentKind; attachment_id: string }
+
+export interface SearchMessagesOptions {
+  q: string
+  limit?: number
+  before_seq?: number
+  signal?: AbortSignal
+}
 
 export interface Attachment {
   id: string
@@ -86,6 +104,23 @@ export interface ReadState {
   last_read_seq: number
   latest_seq: number
   unread_text_count: number
+}
+
+export interface OpenReadState extends ReadState {
+  opened_unread_count: number
+}
+
+export interface SummaryRange {
+  start_at: string
+  end_before: string
+  limit?: number
+}
+
+export interface MessageSummary {
+  status: 'ready' | 'empty'
+  summary: string | null
+  source_count: number
+  omitted_count: number
 }
 
 export interface UnreadSummary {
@@ -130,6 +165,19 @@ const messages: Record<string, string> = {
   CHAT_UNAVAILABLE: 'Dịch vụ tin nhắn đang bận. Vui lòng thử lại.',
   READ_AHEAD: 'Mốc đọc vượt quá tin nhắn mới nhất. Vui lòng tải lại cuộc trò chuyện.',
   SUMMARY_UNAVAILABLE: 'Chưa thể tóm tắt tin chưa đọc. Vui lòng thử lại sau.',
+  RATE_LIMITED: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít giây.',
+  INTERNAL_ERROR: 'Máy chủ gặp sự cố tạm thời. Vui lòng thử lại.',
+  NOT_FOUND: 'Không tìm thấy tài nguyên yêu cầu.',
+  UPLOAD_TOO_LARGE: 'Tệp tải lên vượt quá dung lượng cho phép.',
+  CLIENT_MESSAGE_ID_CONFLICT: 'Mã tin nhắn đã được dùng cho nội dung khác.',
+  IDEMPOTENCY_CONFLICT: 'Yêu cầu lặp lại không khớp dữ liệu ban đầu.',
+  INVALID_RANGE: 'Phạm vi truy vấn tin nhắn không hợp lệ.',
+  INVALID_MEMBERS: 'Danh sách thành viên chưa hợp lệ (cần chọn ít nhất 2 người bạn).',
+  UNSUPPORTED_MEDIA_TYPE: 'Định dạng tệp hoặc bản ghi âm không được hỗ trợ.',
+  INVALID_ATTACHMENT: 'Tệp đính kèm không hợp lệ hoặc bản ghi âm vượt quá 300 giây.',
+  ATTACHMENT_NOT_FOUND: 'Không tìm thấy tệp đính kèm hoặc tệp đã hết hạn.',
+  ATTACHMENT_KIND_MISMATCH: 'Loại tệp đính kèm không khớp với tin nhắn.',
+  ATTACHMENT_IN_USE: 'Tệp đính kèm này đã được sử dụng.',
   NETWORK_ERROR: 'Không kết nối được máy chủ. Kiểm tra kết nối và máy chủ API rồi thử lại.',
   INVALID_RESPONSE: 'Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.',
 }
@@ -162,18 +210,7 @@ export function isAbortError(error: unknown): boolean {
 }
 
 /** Environment value is the server origin, without /api/v1. An empty value uses the same origin. */
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4010').trim().replace(/\/+$/, '')
-export const apiMode: 'mock' | 'live' = import.meta.env.VITE_API_MODE === 'live' ? 'live' : 'mock'
-
-// Prism selects static contract examples; these headers never reach a live API.
-const directMockExamples: Record<string, string> = {
-  'a1000000-0000-4000-8000-000000000002': 'longOpens',
-  'a1000000-0000-4000-8000-000000000003': 'longOpensNghia',
-  'a1000000-0000-4000-8000-000000000004': 'longOpensTuan',
-  'a1000000-0000-4000-8000-000000000005': 'longOpensMinh',
-}
-const lookupMockUsernames = new Set(['long', 'lam', 'nghia', 'tuan', 'minh'])
-const historyMockConversationId = 'c1000000-0000-4000-8000-000000000001'
+export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8080').trim().replace(/\/+$/, '')
 
 type UnauthorizedHandler = (accessToken: string) => void
 let onUnauthorized: UnauthorizedHandler | undefined
@@ -191,32 +228,56 @@ interface RequestOptions {
   apiVersion?: 'v1' | 'v2'
   body?: unknown
   accessToken?: string
+  headers?: Record<string, string>
   signal?: AbortSignal
-  preferExample?: string
-  preferCode?: number
 }
 
-async function request<T>(path: string, { method = 'GET', apiVersion = 'v1', body, accessToken, signal, preferExample, preferCode }: RequestOptions = {}): Promise<T> {
-  const preference = apiMode === 'mock'
-    ? [preferCode === undefined ? '' : `code=${preferCode}`, preferExample ? `example=${preferExample}` : ''].filter(Boolean).join(', ')
-    : ''
-  let response: Response
+async function fetchApi(url: string, init: RequestInit): Promise<Response> {
   try {
-    response = await fetch(`${apiBaseUrl}/api/${apiVersion}${path}`, {
-      method,
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        ...(preference ? { Prefer: preference } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    })
+    return await fetch(url, init)
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
+    if (init.signal?.aborted || isAbortError(error)) throw error
     throw new ApiError('NETWORK_ERROR')
   }
+}
+
+async function readErrorResponse(response: Response, signal?: AbortSignal): Promise<never> {
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    throw new ApiError('HTTP_ERROR', response.status)
+  }
+
+  const failure = data as Partial<ErrorResponse> | null
+  const detail = failure && typeof failure === 'object' ? failure.error : undefined
+  throw new ApiError(
+    typeof detail?.code === 'string' ? detail.code : 'HTTP_ERROR',
+    response.status,
+    typeof detail?.message === 'string' ? detail.message : undefined,
+    Array.isArray(detail?.fields) ? detail.fields : [],
+    typeof failure?.request_id === 'string' ? failure.request_id : undefined,
+    typeof detail?.related_id === 'string' ? detail.related_id : undefined,
+  )
+}
+
+async function request<T>(
+  path: string,
+  { method = 'GET', apiVersion = 'v1', body, accessToken, headers, signal }: RequestOptions = {},
+): Promise<T> {
+  const isFormData = body instanceof FormData
+  const response = await fetchApi(`${apiBaseUrl}/api/${apiVersion}${path}`, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined || isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(headers ?? {}),
+    },
+    body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
+    signal,
+  })
 
   // Invalidate even when an intermediary returns an empty/non-JSON 401 body.
   if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
@@ -224,27 +285,14 @@ async function request<T>(path: string, { method = 'GET', apiVersion = 'v1', bod
   // DELETE friendship is idempotent and returns 204 without JSON.
   if (response.status === 204) return undefined as T
 
-  let data: unknown
+  if (!response.ok) return readErrorResponse(response, signal)
+
   try {
-    data = await response.json()
+    return (await response.json()) as T
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw error
-    throw new ApiError(response.ok ? 'INVALID_RESPONSE' : 'HTTP_ERROR', response.status)
+    throw new ApiError('INVALID_RESPONSE', response.status)
   }
-
-  if (!response.ok) {
-    const failure = data as Partial<ErrorResponse> | null
-    const detail = failure && typeof failure === 'object' ? failure.error : undefined
-    throw new ApiError(
-      typeof detail?.code === 'string' ? detail.code : 'HTTP_ERROR',
-      response.status,
-      typeof detail?.message === 'string' ? detail.message : undefined,
-      Array.isArray(detail?.fields) ? detail.fields : [],
-      typeof failure?.request_id === 'string' ? failure.request_id : undefined,
-      typeof detail?.related_id === 'string' ? detail.related_id : undefined,
-    )
-  }
-  return data as T
 }
 
 function validateUser(user: PublicUser): PublicUser {
@@ -329,11 +377,7 @@ export const api = {
   },
 
   async getUserByUsername(accessToken: string, username: string, signal?: AbortSignal): Promise<PublicUser> {
-    const normalizedUsername = username.toLowerCase()
-    const preferExample = lookupMockUsernames.has(normalizedUsername) ? normalizedUsername : undefined
-    return validateUser(await request<PublicUser>(`/users/by-username/${encodeURIComponent(username)}`, {
-      accessToken, signal, preferExample, preferCode: preferExample ? undefined : 404,
-    }))
+    return validateUser(await request<PublicUser>(`/users/by-username/${encodeURIComponent(username)}`, { accessToken, signal }))
   },
 
   listFriends(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<PublicUser>> {
@@ -341,10 +385,7 @@ export const api = {
   },
 
   listFriendRequests(accessToken: string, { signal, ...query }: FriendRequestOptions): Promise<Page<FriendRequest>> {
-    const preferExample = query.status && query.status !== 'pending'
-      ? 'emptyRequests'
-      : query.direction === 'incoming' ? 'incomingPending' : 'outgoingPending'
-    return request(`/friend-requests${queryString(query)}`, { accessToken, signal, preferExample })
+    return request(`/friend-requests${queryString(query)}`, { accessToken, signal })
   },
 
   createFriendRequest(accessToken: string, recipientId: string, signal?: AbortSignal): Promise<FriendRequest> {
@@ -352,10 +393,7 @@ export const api = {
   },
 
   decideFriendRequest(accessToken: string, requestId: string, status: FriendRequestDecision, signal?: AbortSignal): Promise<FriendRequest> {
-    const preferExample = status === 'cancelled'
-      ? requestId === 'f1000000-0000-4000-8000-000000000001' ? 'cancelledLam' : 'cancelledOutgoing'
-      : status === 'declined' ? 'declinedIncoming' : 'acceptedIncoming'
-    return request(`/friend-requests/${encodeURIComponent(requestId)}`, { method: 'PATCH', body: { status }, accessToken, signal, preferExample })
+    return request(`/friend-requests/${encodeURIComponent(requestId)}`, { method: 'PATCH', body: { status }, accessToken, signal })
   },
 
   deleteFriend(accessToken: string, friendId: string, signal?: AbortSignal): Promise<void> {
@@ -363,8 +401,36 @@ export const api = {
   },
 
   putDirectConversation(accessToken: string, friendId: string, signal?: AbortSignal): Promise<DirectConversation> {
-    return request(`/conversations/direct/${encodeURIComponent(friendId)}`, {
-      method: 'PUT', accessToken, signal, preferExample: directMockExamples[friendId],
+    return request(`/conversations/direct/${encodeURIComponent(friendId)}`, { method: 'PUT', accessToken, signal })
+  },
+
+  createGroupConversation(
+    accessToken: string,
+    input: GroupCreateInput,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<GroupConversation> {
+    return request('/conversations/groups', {
+      method: 'POST',
+      body: { name: input.name, member_ids: input.member_ids },
+      accessToken,
+      headers: { 'Idempotency-Key': idempotencyKey },
+      signal,
+    })
+  },
+
+  getConversation(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<Conversation> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}`, { accessToken, signal })
+  },
+
+  listConversationMembers(
+    accessToken: string,
+    conversationId: string,
+    { signal, ...query }: PageOptions = {},
+  ): Promise<Page<PublicUser>> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/members${queryString(query)}`, {
+      accessToken,
+      signal,
     })
   },
 
@@ -373,33 +439,135 @@ export const api = {
   },
 
   listMessages(accessToken: string, conversationId: string, { signal, ...query }: HistoryOptions = {}): Promise<MessagePage> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, {
-      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'identityDemo' : 'emptyHistory',
+    return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, { accessToken, signal })
+  },
+
+  searchMessages(
+    accessToken: string,
+    conversationId: string,
+    { signal, ...query }: SearchMessagesOptions,
+  ): Promise<MessagePage> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/messages/search${queryString(query)}`, {
+      accessToken,
+      signal,
+    })
+  },
+
+  uploadAttachment(
+    accessToken: string,
+    conversationId: string,
+    kind: AttachmentKind,
+    file: Blob,
+    fileName?: string,
+    signal?: AbortSignal,
+  ): Promise<Attachment> {
+    const form = new FormData()
+    form.append('kind', kind)
+    const resolvedName =
+      fileName ?? (file instanceof File && file.name ? file.name : kind === 'audio' ? 'recording.webm' : 'attachment.bin')
+    // Backend MultiPartParser enforces max_files=1, max_fields=1, so only append kind and file.
+    form.append('file', file, resolvedName)
+    return request<Attachment>(`/conversations/${encodeURIComponent(conversationId)}/attachments`, {
+      method: 'POST',
+      body: form,
+      accessToken,
+      signal,
+    })
+  },
+
+  async downloadAttachment(
+    accessToken: string,
+    conversationId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await fetchApi(
+      `${apiBaseUrl}/api/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}/content`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      },
+    )
+    if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
+    if (!response.ok) return readErrorResponse(response, signal)
+    try {
+      return await response.blob()
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      throw new ApiError('INVALID_RESPONSE', response.status)
+    }
+  },
+
+  async synthesizeSpeech(accessToken: string, text: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetchApi(`${apiBaseUrl}/api/v1/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ text }),
+      signal,
+    })
+    if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
+    if (!response.ok) return readErrorResponse(response, signal)
+    try {
+      return await response.blob()
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      throw new ApiError('INVALID_RESPONSE', response.status)
+    }
+  },
+
+  openConversationReadState(
+    accessToken: string,
+    conversationId: string,
+    visitId: string,
+    signal?: AbortSignal,
+  ): Promise<OpenReadState> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state/open`, {
+      method: 'POST',
+      body: { visit_id: visitId },
+      accessToken,
+      signal,
     })
   },
 
   getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
-      accessToken, signal, preferExample: conversationId === historyMockConversationId ? 'longUnread' : 'emptyReadState',
-    })
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, { accessToken, signal })
   },
 
   putReadState(accessToken: string, conversationId: string, throughSeq: number, signal?: AbortSignal): Promise<ReadState> {
-    const canonicalHistory = conversationId === historyMockConversationId
-    const readAhead = throughSeq > (canonicalHistory ? 12 : 0)
-    const preferExample = readAhead ? 'readAhead' : canonicalHistory
-      ? throughSeq === 12 ? 'longCaughtUp' : throughSeq === 11 ? 'longReadThrough11' : 'longUnread'
-      : 'emptyReadState'
     return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, {
       method: 'PUT', body: { through_seq: throughSeq }, accessToken, signal,
-      preferExample, preferCode: readAhead ? 422 : undefined,
     })
   },
 
-  createUnreadSummary(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<UnreadSummary> {
+  createUnreadSummary(
+    accessToken: string,
+    conversationId: string,
+    signal?: AbortSignal,
+    visitId?: string,
+  ): Promise<UnreadSummary> {
     return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, {
-      method: 'POST', accessToken, signal,
-      preferExample: conversationId === historyMockConversationId ? 'longReady' : 'empty',
+      method: 'POST',
+      body: visitId ? { visit_id: visitId } : undefined,
+      accessToken,
+      signal,
+    })
+  },
+
+  createConversationSummary(
+    accessToken: string,
+    conversationId: string,
+    range: SummaryRange,
+    signal?: AbortSignal,
+  ): Promise<MessageSummary> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/summary`, {
+      method: 'POST',
+      body: range,
+      accessToken,
+      signal,
     })
   },
 }

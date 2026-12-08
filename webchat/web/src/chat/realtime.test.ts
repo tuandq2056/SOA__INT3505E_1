@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Message, MessagePage } from '../lib/api'
+import type { Attachment, Message, MessagePage } from '../lib/api'
 import { ChatConnection, type ChatConnectionOptions, type ChatSocket } from './realtime'
 
 const conversationId = 'c1000000-0000-4000-8000-000000000001'
 const userId = 'a1000000-0000-4000-8000-000000000001'
+const peerId = 'a1000000-0000-4000-8000-000000000002'
 const connections: ChatConnection[] = []
 
 class TestSocket implements ChatSocket {
@@ -23,11 +24,23 @@ class TestSocket implements ChatSocket {
   last(type: string) { return this.sent.filter(frame => frame.type === type).at(-1)! }
 }
 
-function message(seq: number, clientId = `client-${seq}`, text = `text ${seq}`): Message {
+function message(seq: number, clientId = `client-${seq}`, text = `text ${seq}`, senderId = userId): Message {
   return {
     id: `message-${seq}`, conversation_id: conversationId, seq,
-    sender: { id: userId, username: 'long' }, created_at: '2026-12-01T09:00:00Z',
+    sender: { id: senderId, username: senderId === userId ? 'long' : 'lam' }, created_at: '2026-12-01T09:00:00Z',
     client_message_id: clientId, content: { type: 'text', text },
+  }
+}
+
+function attachmentMessage(seq: number, clientId: string, attachment: Attachment, senderId = userId): Message {
+  return {
+    id: `message-${seq}`,
+    conversation_id: conversationId,
+    seq,
+    sender: { id: senderId, username: senderId === userId ? 'long' : 'lam' },
+    created_at: '2026-12-01T09:00:00Z',
+    client_message_id: clientId,
+    content: { type: attachment.kind, attachment },
   }
 }
 
@@ -41,13 +54,13 @@ function harness(overrides: Partial<ChatConnectionOptions> = {}) {
   const sockets: TestSocket[] = []
   const socketFactory = vi.fn((_url: string) => { const socket = new TestSocket(); sockets.push(socket); return socket })
   const fetchMessages = vi.fn(async (): Promise<MessagePage> => ({ items: [], has_more: false }))
-  const onMessage = vi.fn(), onState = vi.fn(), onPending = vi.fn(), onError = vi.fn(), onUnauthorized = vi.fn()
+  const onMessage = vi.fn(), onMessages = vi.fn(), onLiveMessage = vi.fn(), onBackfill = vi.fn(), onState = vi.fn(), onPending = vi.fn(), onError = vi.fn(), onUnauthorized = vi.fn()
   const connection = new ChatConnection({
     accessToken: 'secret-access-token', userId, url: 'ws://localhost:8080/ws/v1/chat',
-    fetchMessages, socketFactory, onMessage, onState, onPending, onError, onUnauthorized, ...overrides,
+    fetchMessages, socketFactory, onMessage, onMessages, onLiveMessage, onBackfill, onState, onPending, onError, onUnauthorized, ...overrides,
   })
   connections.push(connection)
-  return { connection, sockets, socketFactory, fetchMessages, onMessage, onState, onPending, onError, onUnauthorized }
+  return { connection, sockets, socketFactory, fetchMessages, onMessage, onMessages, onLiveMessage, onBackfill, onState, onPending, onError, onUnauthorized }
 }
 
 function authenticate(socket: TestSocket, canonicalUserId = userId) {
@@ -338,5 +351,208 @@ describe('AsyncAPI chat protocol', () => {
     expect(() => h.connection.send(conversationId, '😀'.repeat(4001))).toThrow()
     h.connection.send(conversationId, '😀'.repeat(4000))
     expect(socket.last('message.send').content).toEqual({ type: 'text', text: '😀'.repeat(4000) })
+  })
+
+  it('buffers message.created from conversation.subscribe through paginated REST backfill and delivers one sorted deduplicated batch', async () => {
+    const page1 = deferred<MessagePage>()
+    const page2 = deferred<MessagePage>()
+    const h = harness(), old = start(h, 10, 10)
+    old.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    const socket = h.sockets[1]
+    h.fetchMessages.mockReturnValueOnce(page1.promise).mockReturnValueOnce(page2.promise)
+    authenticate(socket)
+    expect(socket.last('conversation.subscribe')).toMatchObject({ type: 'conversation.subscribe', conversation_id: conversationId })
+    const peerMsg = (seq: number) => message(seq, `peer-${seq}`, `peer text ${seq}`, peerId)
+    socket.server({ type: 'message.created', message: peerMsg(14) })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    expect(h.onMessage).not.toHaveBeenCalled()
+    subscribe(socket, 14)
+    expect(h.fetchMessages.mock.calls[0][1]).toMatchObject({ after_seq: 10, through_seq: 14, limit: 100 })
+    page1.resolve({ items: [peerMsg(12), peerMsg(11)], has_more: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages.mock.calls[1][1]).toMatchObject({ after_seq: 12, through_seq: 14, limit: 100 })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    socket.server({ type: 'message.created', message: peerMsg(15) })
+    expect(h.onMessages).not.toHaveBeenCalled()
+    page2.resolve({ items: [peerMsg(13), peerMsg(14)], has_more: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.seq)).toEqual([11, 12, 13, 14, 15])
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.id)).toEqual(['message-11', 'message-12', 'message-13', 'message-14', 'message-15'])
+    expect(h.onMessage.mock.calls.map(([item]) => item.seq)).toEqual([11, 12, 13, 14, 15])
+    expect(h.onError).not.toHaveBeenCalled()
+    expect(h.onState.mock.lastCall?.[0]).toMatchObject({ status: 'connected', latestSeq: 15 })
+    socket.server({ type: 'message.created', message: peerMsg(14) })
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('completes backfill cleanly on sparse sequence gaps when has_more is false and advances lastSeenSeq to snapshot', async () => {
+    const h = harness()
+    h.fetchMessages.mockResolvedValueOnce({ items: [message(3)], has_more: false })
+    const socket = start(h, 5, 0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages).toHaveBeenCalledTimes(1)
+    expect(h.onMessages.mock.calls[0][0].map((item: Message) => item.seq)).toEqual([3])
+    expect(h.onError).not.toHaveBeenCalled()
+    expect(h.onState.mock.lastCall?.[0]).toMatchObject({ status: 'connected', latestSeq: 5 })
+    socket.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    const reconnectSocket = h.sockets[1]
+    h.fetchMessages.mockResolvedValueOnce({ items: [message(6)], has_more: false })
+    authenticate(reconnectSocket)
+    subscribe(reconnectSocket, 6)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.fetchMessages).toHaveBeenCalledTimes(2)
+    expect(h.fetchMessages.mock.calls[1][1]).toMatchObject({ after_seq: 5, through_seq: 6, limit: 100 })
+    expect(h.onMessages).toHaveBeenCalledTimes(2)
+    expect(h.onMessages.mock.calls[1][0].map((item: Message) => item.seq)).toEqual([6])
+  })
+
+  it('sends file and audio attachments and reconciles ACK with attachment metadata', () => {
+    const h = harness(), socket = start(h)
+    const fileAttachment: Attachment = {
+      id: 'att-file-1', kind: 'file', file_name: 'report.pdf', media_type: 'application/pdf', byte_size: 2048,
+    }
+    const fileClientId = h.connection.sendAttachment(conversationId, fileAttachment)
+    const fileSend = socket.last('message.send')
+    expect(fileSend).toMatchObject({
+      type: 'message.send',
+      conversation_id: conversationId,
+      client_message_id: fileClientId,
+      content: { type: 'file', attachment_id: 'att-file-1' },
+    })
+    expect(h.onPending.mock.lastCall?.[0][0]).toMatchObject({
+      clientMessageId: fileClientId,
+      text: 'report.pdf',
+      content: { type: 'file', attachment_id: 'att-file-1' },
+      attachment: fileAttachment,
+      status: 'sending',
+    })
+    const committedFile = attachmentMessage(1, fileClientId, fileAttachment)
+    socket.server({ type: 'message.ack', request_id: fileSend.request_id, message: committedFile, replayed: false })
+    expect(h.onMessage).toHaveBeenCalledExactlyOnceWith(committedFile)
+    expect(h.onPending.mock.lastCall?.[0]).toEqual([])
+
+    const audioAttachment: Attachment = {
+      id: 'att-audio-1', kind: 'audio', file_name: 'voice-note.webm', media_type: 'audio/webm', byte_size: 4096, duration_ms: 3500,
+    }
+    const audioClientId = h.connection.sendAttachment(conversationId, audioAttachment)
+    const audioSend = socket.last('message.send')
+    expect(audioSend).toMatchObject({
+      type: 'message.send',
+      conversation_id: conversationId,
+      client_message_id: audioClientId,
+      content: { type: 'audio', attachment_id: 'att-audio-1' },
+    })
+    const committedAudio = attachmentMessage(2, audioClientId, audioAttachment)
+    socket.server({ type: 'message.created', message: committedAudio })
+    socket.server({ type: 'message.ack', request_id: audioSend.request_id, message: committedAudio, replayed: false })
+    expect(h.onMessage).toHaveBeenCalledTimes(2)
+    expect(h.onMessage.mock.calls[1][0]).toEqual(committedAudio)
+    expect(h.onPending.mock.lastCall?.[0]).toEqual([])
+  })
+
+  it('replays lost-ACK attachment sends with unchanged client_message_id and attachment_id on reconnect', async () => {
+    const h = harness(), old = start(h)
+    const audioAttachment: Attachment = {
+      id: 'att-audio-replay', kind: 'audio', file_name: 'replay.ogg', media_type: 'audio/ogg', byte_size: 1024, duration_ms: 1500,
+    }
+    const clientId = h.connection.sendAttachment(conversationId, audioAttachment)
+    const firstSend = old.last('message.send')
+    old.close()
+    await vi.advanceTimersByTimeAsync(1000)
+    const socket = h.sockets[1]
+    authenticate(socket)
+    subscribe(socket, 0)
+    await vi.advanceTimersByTimeAsync(0)
+    const replay = socket.last('message.send')
+    expect(replay).toMatchObject({
+      client_message_id: clientId,
+      content: { type: 'audio', attachment_id: 'att-audio-replay' },
+    })
+    expect(replay.request_id).not.toBe(firstSend.request_id)
+    socket.server({
+      type: 'message.ack',
+      request_id: replay.request_id,
+      message: attachmentMessage(1, clientId, audioAttachment),
+      replayed: true,
+    })
+    expect(h.onPending.mock.lastCall?.[0]).toEqual([])
+  })
+
+  it('detects CLIENT_MESSAGE_ID_CONFLICT when delivered attachment_id differs from pending sendAttachment', () => {
+    const h = harness(), socket = start(h)
+    const expected: Attachment = {
+      id: 'att-expected', kind: 'audio', file_name: 'expected.webm', media_type: 'audio/webm', byte_size: 512,
+    }
+    const mismatched: Attachment = {
+      id: 'att-other', kind: 'audio', file_name: 'other.webm', media_type: 'audio/webm', byte_size: 512,
+    }
+    const clientId = h.connection.sendAttachment(conversationId, expected)
+    socket.server({ type: 'message.created', message: attachmentMessage(1, clientId, mismatched, userId) })
+    expect(h.onError.mock.lastCall?.[0]).toMatchObject({ code: 'CLIENT_MESSAGE_ID_CONFLICT', retryable: false })
+    expect(h.onPending.mock.lastCall?.[0][0]).toMatchObject({ clientMessageId: clientId, status: 'failed', retryable: false })
+    expect(h.onMessage).not.toHaveBeenCalled()
+    expect(h.onLiveMessage).not.toHaveBeenCalled()
+  })
+
+  it('rejects attachment ACK with mismatched attachment_id and validates attachment input', () => {
+    const h = harness(), socket = start(h)
+    expect(() => h.connection.sendAttachment(conversationId, {
+      id: '', kind: 'audio', file_name: 'bad.ogg', media_type: 'audio/ogg', byte_size: 10,
+    })).toThrow()
+
+    const expected: Attachment = {
+      id: 'att-1', kind: 'file', file_name: 'doc.txt', media_type: 'text/plain', byte_size: 100,
+    }
+    const clientId = h.connection.sendAttachment(conversationId, expected)
+    const sendFrame = socket.last('message.send')
+    socket.server({
+      type: 'message.ack',
+      request_id: sendFrame.request_id,
+      message: attachmentMessage(1, clientId, { ...expected, id: 'att-2' }),
+      replayed: false,
+    })
+    expect(h.onError.mock.lastCall?.[0].code).toBe('INVALID_FRAME')
+    expect(h.onPending.mock.lastCall?.[0][0].status).toBe('failed')
+  })
+
+  it('fires onLiveMessage once for fresh ready message.created, and never for ack, backfill, duplicates, or markSeen ids', async () => {
+    const backfill = deferred<MessagePage>()
+    const h = harness()
+    h.connection.markSeen(['rest-preloaded-1'])
+    h.fetchMessages.mockReturnValueOnce(backfill.promise)
+    const socket = start(h, 2, 0)
+    const buffered = message(3, 'peer-3', 'buffered during sync', peerId)
+    socket.server({ type: 'message.created', message: buffered })
+    expect(h.onLiveMessage).not.toHaveBeenCalled()
+
+    backfill.resolve({ items: [message(1, 'peer-1', 'old 1', peerId), message(2, 'peer-2', 'old 2', peerId)], has_more: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.onBackfill).toHaveBeenCalledTimes(1)
+    expect(h.onLiveMessage).not.toHaveBeenCalled()
+
+    // A delayed message.created whose ID was marked seen via REST should never emit or trigger onLiveMessage.
+    const restMessage: Message = { ...message(4, 'peer-rest', 'already loaded', peerId), id: 'rest-preloaded-1' }
+    socket.server({ type: 'message.created', message: restMessage })
+    expect(h.onLiveMessage).not.toHaveBeenCalled()
+    expect(h.onMessage).toHaveBeenCalledTimes(3)
+
+    // Own ACK never triggers onLiveMessage.
+    const ownId = h.connection.send(conversationId, 'my own message')
+    const ownSend = socket.last('message.send')
+    socket.server({ type: 'message.ack', request_id: ownSend.request_id, message: message(5, ownId, 'my own message', userId), replayed: false })
+    expect(h.onLiveMessage).not.toHaveBeenCalled()
+
+    // Fresh live message.created while ready fires onLiveMessage exactly once.
+    const livePeer = message(6, 'peer-6', 'hello live', peerId)
+    socket.server({ type: 'message.created', message: livePeer })
+    expect(h.onLiveMessage).toHaveBeenCalledExactlyOnceWith(livePeer)
+
+    // Duplicate message.created is ignored.
+    socket.server({ type: 'message.created', message: livePeer })
+    expect(h.onLiveMessage).toHaveBeenCalledTimes(1)
   })
 })

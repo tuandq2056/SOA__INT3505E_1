@@ -2,9 +2,11 @@
 
 Chat xác nhận một lần gửi khi PostgreSQL đã commit tin, `seq` và bản ghi outbox trong cùng giao dịch. Nếu người dùng mất kết nối ngay sau commit, họ có thể gửi lại cùng khóa và nội dung để lấy đúng tin đã lưu. Đơn vị triển khai là thư mục [webchat/services/chat](../).
 
-Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử và tìm kiếm tin nhắn phân trang theo `seq`, hai API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Tóm tắt là hạng mục Chat riêng trong thiết kế tuần 12. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
+Phạm vi bàn giao gồm 10 sự kiện WebSocket tại `/ws/v1/chat`, upload và download cho tin audio/file, API lịch sử và tìm kiếm tin nhắn phân trang theo `seq`, các API mốc đọc, cùng điểm kiểm tra sẵn sàng `GET /health/ready`. Endpoint `POST /api/v1/conversations/{conversation_id}/unread-summary` dùng Ollama để tóm tắt tin văn bản và tin thoại chưa đọc của người khác. Identity cấp token người dùng và Social sở hữu quyền hội thoại. [Thiết kế tuần 12](../../../../docs/report/WebChat_Report_week12.docx) · [OpenAPI](../../../contracts/openapi.yaml) · [AsyncAPI](../../../contracts/asyncapi.yaml) · [AsyncAPI bundle](../../../contracts/asyncapi.bundled.yaml)
 
 ## Kiến trúc và quyền sở hữu dữ liệu
+
+Endpoint `POST /api/v1/conversations/{conversation_id}/summary` nhận `start_at`, `end_before` có múi giờ và `limit` từ 1 đến 100 (mặc định 100). Chat kiểm tra quyền đọc, lọc tin văn bản và tin thoại của mọi thành viên trong khoảng nửa mở, rồi lấy các tin mới nhất theo thời điểm gửi và `seq`. Kết quả gồm nội dung tóm tắt, số tin nguồn và số tin cũ hơn bị bỏ qua. [Cấu hình triển khai Ollama](../../../../README.md#triển-khai-chức-năng-tóm-tắt-bằng-ollama)
 
 ```mermaid
 flowchart LR
@@ -217,6 +219,8 @@ Gateway chung kết thúc TLS, chuyển `/ws/v1/chat` với HTTP/1.1 và header 
 `q` bắt buộc có từ 1 đến 200 điểm mã Unicode sau khi bỏ khoảng trắng hai đầu. Trang đầu trả tối đa 30 tin khớp mới nhất theo mặc định. Để lấy trang sau, giữ nguyên `q` và đặt `before_seq` bằng `seq` của tin cuối trang trước. `limit` nhận từ 1 đến 100. Khi hết kết quả, API trả `200` với `{"items": [], "has_more": false}`. [Kiểm thử tìm kiếm](../tests/e2e/test_search.py)
 
 ## Mốc đọc khi dùng nhiều trình duyệt
+
+Khi người dùng chọn hội thoại, web gọi `POST /api/v1/conversations/{conversation_id}/read-state/open` với body `{"visit_id":"<uuid>"}`. Chat lưu mốc đọc cũ và số thứ tự tin mới nhất rồi cập nhật mốc đọc trong cùng giao dịch. Gửi lại cùng UUID sẽ giữ phạm vi ban đầu. Nút tóm tắt gửi cùng body đến `POST /api/v1/conversations/{conversation_id}/unread-summary` để mỗi tab dùng đúng lần mở của mình.
 
 `GET` và `PUT /api/v1/conversations/{conversation_id}/read-state` đều xác thực Bearer JWT và kiểm tra quyền `can_read` với Social. Chat lấy người đọc từ JWT. Mỗi thành viên có mốc riêng trong phòng, dùng chung cho các thiết bị của họ. Người có quyền đọc vẫn đánh dấu được tin đã đọc khi `can_send=false`.
 

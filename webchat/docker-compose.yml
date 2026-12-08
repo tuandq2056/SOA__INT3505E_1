@@ -1,4 +1,33 @@
 services:
+  ollama:
+    image: ollama/ollama:0.13.5
+    restart: unless-stopped
+    environment:
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
+    volumes:
+      - ollama_models:/root/.ollama
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        ollama serve &
+        server=$$!
+        trap 'kill "$$server" 2>/dev/null || true' EXIT
+        trap 'exit 0' TERM INT
+        until ollama list >/dev/null 2>&1; do
+          kill -0 "$$server"
+          sleep 1
+        done
+        if ! ollama show "$$OLLAMA_MODEL" >/dev/null 2>&1; then
+          ollama pull "$$OLLAMA_MODEL"
+        fi
+        wait "$$server"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama show \"$$OLLAMA_MODEL\" >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      start_period: 15m
+      retries: 4
+
   identity-db:
     image: postgres:16-alpine
     environment:
@@ -113,6 +142,8 @@ services:
       retries: 10
 
   chat:
+    volumes:
+      - whisper_models:/home/chat/.cache/huggingface
     build:
       context: ./services/chat
       target: runtime
@@ -123,12 +154,20 @@ services:
       CHAT_USER_JWT_KEY: ${JWT_SECRET:-dev-webchat-jwt-secret-change-me-32chars}
       CHAT_SERVICE_JWT_KEY: ${SERVICE_JWT_SECRET:-dev-webchat-service-jwt-secret-change-me}
       SOCIAL_BASE_URL: http://social:8002
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
+      OLLAMA_NUM_THREADS: ${OLLAMA_NUM_THREADS:-4}
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-webchat_minio}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-webchat_minio_secret}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-eastasia}
+      AZURE_SPEECH_VOICE: ${AZURE_SPEECH_VOICE:-vi-VN-HoaiMyNeural}
     depends_on:
       chat-db:
         condition: service_healthy
+      ollama:
+        condition: service_started
       minio:
         condition: service_healthy
       social:
@@ -174,6 +213,8 @@ services:
       start_period: 5s
 
 volumes:
+  whisper_models:
+  ollama_models:
   identity_db_data:
   social_db_data:
   chat_db_data:

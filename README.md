@@ -8,13 +8,13 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 
 | Hạng mục | Trạng thái |
 |---|---|
-| Contract REST `webchat/contracts/openapi.yaml` (OpenAPI 3.1.1, **29 operations**, có `v1 -> v2`) | Đã hoàn thiện, lint bằng Spectral & `check_shared.py` |
+| Contract REST `webchat/contracts/openapi.yaml` (OpenAPI 3.1.1, **31 operations**, có `v1 -> v2`) | Đã hoàn thiện, lint bằng Spectral & `check_shared.py` |
 | Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Đã hoàn thiện, bundle sạch |
 | Tài liệu thiết kế, báo cáo chất lượng & vòng đời API | Trong `docs/` (xem [Identity & Infra Quality Report](docs/report/Identity_Infra_Quality_Report.md)) |
 | Infra & Gateway (`webchat/docker-compose.yml`, `webchat/gateway`) | Đã triển khai: Nginx `:8080`, PostgreSQL riêng 3 DB, Redis 7, MinIO |
 | Identity Service (`webchat/services/identity`) | Đã hoàn thiện: Auth JWT + Refresh Rotation, Google OAuth PKCE, Outbox, `/v2/users/me`, `/healthz/ready`, `/metrics` (42/42 tests, 88% coverage) |
 | Social Service (`webchat/services/social`) | Đã triển khai: kết bạn, direct/group chat, internal permissions API |
-| Chat Service (`webchat/services/chat`) | Đã triển khai: lịch sử `seq`, attachments MinIO, read-state, WebSocket `/ws/v1/chat` *(riêng `/messages/search` và `/unread-summary` đang tiếp tục hoàn thiện)* |
+| Chat Service (`webchat/services/chat`) | Lịch sử và tìm kiếm tin nhắn, attachments MinIO, mốc đọc, WebSocket `/ws/v1/chat` và tóm tắt tin chưa đọc bằng Ollama |
 | Web Frontend (`webchat/web`) | React/TypeScript/Vite + Dockerfile: 103/103 unit tests (Vitest) + Playwright E2E |
 
 ## Cấu trúc thư mục
@@ -29,7 +29,7 @@ một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tíc
 │   ├── demo/                       # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
 │   └── slides/                     # Slide thuyết trình
 └── webchat/
-    ├── contracts/                  # openapi.yaml (29 ops), asyncapi.yaml, check_shared.py
+    ├── contracts/                  # openapi.yaml (31 ops), asyncapi.yaml, check_shared.py
     ├── gateway/                    # Nginx API Gateway (rate limit, security headers, keepalive)
     ├── services/
     │   ├── identity/               # Identity Service (Hexagonal, FastAPI, Alembic, pytest + Schemathesis)
@@ -62,6 +62,21 @@ make test-e2e
 ```
 
 Mở giao diện web tại `http://127.0.0.1:5173` (đăng nhập nhanh `long` / `example123`) hoặc gọi trực tiếp API qua Gateway `http://127.0.0.1:8080`. Nếu cổng `8080` bị trùng, truyền thêm `GATEWAY_PORT=18080`.
+
+### Triển khai chức năng tóm tắt bằng Ollama
+
+Trên máy chủ có Docker Compose, chạy `docker compose -f webchat/docker-compose.yml up -d --build` từ thư mục gốc.
+Service `ollama` tự tải model `qwen3:4b-instruct` trong lần đầu và lưu vào volume `ollama_models` để dùng lại sau khi khởi động.
+Máy chủ cần kết nối mạng để tải image và model (riêng trọng số khoảng 2,5 GB). Chat gọi Ollama qua mạng nội bộ tại
+`http://ollama:11434`. Chạy `docker compose -f webchat/docker-compose.yml ps ollama` để kiểm tra trạng thái `healthy`.
+Để đổi model, đặt `OLLAMA_MODEL` trong `webchat/.env` rồi chạy lại lệnh Compose. Cấu hình mặc định dùng bốn luồng CPU.
+Biến `OLLAMA_NUM_THREADS` cho phép điều chỉnh theo máy chủ. Tóm tắt nhiều tin nhắn trên CPU có thể mất vài phút. [Model trên Ollama](https://ollama.com/library/qwen3:4b-instruct)
+
+Khi tóm tắt lần đầu một tin thoại, Chat tải Whisper `base` đa ngôn ngữ từ Hugging Face nếu máy chủ chưa có model. Chat chép lời trên CPU, lưu bản chép trong PostgreSQL và gửi nội dung đó cùng tin văn bản cho Ollama. Volume `whisper_models` giữ model qua các lần khởi động. Bản ghi im lặng được bỏ qua.
+
+Khi bạn chọn hội thoại, Chat lưu mốc đọc cũ và số thứ tự tin mới nhất rồi đánh dấu đã đọc. Nút **Tóm tắt tin chưa đọc** lấy tối đa 100 tin văn bản hoặc tin thoại mới nhất của người khác mà bạn chưa đọc khi mở hội thoại.
+
+**Tóm tắt theo thời gian** cho phép chọn ngày giờ trên thiết bị và tổng số tin văn bản và tin thoại từ 1 đến 100. Phạm vi bao gồm cả phút kết thúc và tin của mọi người, kể cả tin đã đọc. Ví dụ, nếu có 150 tin và bạn chọn 20, Chat lấy 20 tin mới nhất trong khoảng, sắp theo thời gian từ cũ đến mới và cho biết có 130 tin cũ hơn.
 
 ### Chế độ frontend dev HMR / mock (tuỳ chọn)
 

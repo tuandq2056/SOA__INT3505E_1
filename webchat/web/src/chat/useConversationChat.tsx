@@ -1,42 +1,68 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth/AuthProvider';
-import { api, apiBaseUrl, apiMode, errorMessage, isAbortError } from '../lib/api';
-import type { Conversation, Message, ReadState, UnreadSummary } from '../lib/api';
+import { api, apiBaseUrl, errorMessage, isAbortError } from '../lib/api';
+import type {
+  AttachmentKind,
+  Conversation,
+  Message,
+  MessageSummary,
+  ReadState,
+  SummaryRange,
+  UnreadSummary,
+} from '../lib/api';
 import { ChatConnection } from './realtime';
 import type { ConnectionState, PendingMessage } from './realtime';
-import { createMockSocketFactory } from './mockSocket';
 import { mergeConversationMessages } from './messageState';
+import { getTtsPreference, LivePlaybackController, saveTtsPreference } from './ttsQueue';
 
-interface ConversationData {
+export interface ConversationData {
   messages: Message[];
   initialized: boolean;
   historyLoading: boolean;
   historyError: string;
   hasMore: boolean;
   paging: boolean;
+  uploading: boolean;
+  uploadError: string;
+  ttsEnabled: boolean;
   readState: ReadState | null;
   readSnapshotSeq: number;
   readLoading: boolean;
   readError: string;
   markingRead: boolean;
+  visitId: string | null;
+  openedUnreadCount: number;
   summary: UnreadSummary | null;
   summaryLoading: boolean;
   summaryError: string;
+  rangeSummary: MessageSummary | null;
+  rangeSummaryLoading: boolean;
+  rangeSummaryError: string;
 }
 
 const initialData: ConversationData = {
   messages: [], initialized: false, historyLoading: true, historyError: '', hasMore: false, paging: false,
+  uploading: false, uploadError: '', ttsEnabled: false,
   readState: null, readSnapshotSeq: 0, readLoading: true, readError: '', markingRead: false,
+  visitId: null, openedUnreadCount: 0,
   summary: null, summaryLoading: false, summaryError: '',
+  rangeSummary: null, rangeSummaryLoading: false, rangeSummaryError: '',
 };
 
 const initialConnection: ConnectionState = { status: 'connecting', conversationId: null, latestSeq: 0 };
-const isMock = apiMode === 'mock';
-type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary';
+type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary' | 'rangeSummary' | 'upload';
 
-function mergeMessages(...pages: Message[][]): Message[] {
-  return [...new Map(pages.flat().map(message => [message.id, message])).values()].sort((a, b) => a.seq - b.seq);
+function createVisitId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function socketUrl(): string {
@@ -49,19 +75,28 @@ function socketUrl(): string {
   return url.toString();
 }
 
-interface ChatRuntime {
+export interface ChatRuntime {
   conversations: Record<string, ConversationData>;
   connection: ConnectionState;
   pending: PendingMessage[];
+  ensureConversations: (ids: string[]) => void;
   activate: (id: string) => void;
   deactivate: (id: string) => void;
   reload: (id: string) => void;
   loadOlder: (id: string) => void;
   sendText: (id: string, text: string) => boolean;
+  sendAttachment: (id: string, kind: AttachmentKind, file: Blob, fileName?: string) => Promise<boolean>;
+  clearUploadError: (id: string) => void;
+  toggleTts: (id: string) => void;
+  stopAllPlayback: () => void;
+  registerAudioElement: (audio: HTMLAudioElement) => () => void;
   retryMessage: (id: string) => void;
   reconnect: () => void;
   markRead: (id: string) => void;
   summarizeUnread: (id: string) => void;
+  summarizeRange: (id: string, range: SummaryRange) => Promise<void>;
+  cancelRangeSummary: (id: string) => void;
+  clearRangeSummary: (id: string) => void;
 }
 
 const ChatContext = createContext<ChatRuntime | null>(null);
@@ -74,16 +109,22 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [protocolError, setProtocolError] = useState('');
   const engine = useRef<ChatConnection | null>(null);
+  const playback = useRef<LivePlaybackController | null>(null);
+  const manualAudios = useRef(new Set<HTMLAudioElement>());
+  const manualAudioCleanups = useRef(new Map<HTMLAudioElement, () => void>());
   const activeId = useRef<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const generation = useRef(0);
   const requests = useRef(new Map<string, AbortController>());
-  const mockFactory = useRef<ReturnType<typeof createMockSocketFactory> | null>(null);
 
   const update = useCallback((id: string, transform: (previous: ConversationData) => ConversationData) => {
-    const previous = dataRef.current[id] ?? initialData;
+    const previous = dataRef.current[id] ?? {
+      ...initialData,
+      ttsEnabled: user?.id ? getTtsPreference(user.id, id) : false,
+    };
     dataRef.current = { ...dataRef.current, [id]: transform(previous) };
     setConversations(dataRef.current);
-  }, []);
+  }, [user?.id]);
 
   const startRequest = useCallback((kind: RequestKind, id: string) => {
     const key = `${kind}:${id}`;
@@ -104,8 +145,8 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         ...previous, readLoading: false, readError: '', readSnapshotSeq: result.latest_seq,
         readState: {
           ...result,
-          latest_seq: isMock ? result.latest_seq : Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
-          unread_text_count: result.unread_text_count + (isMock ? 0 : extra),
+          latest_seq: Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
+          unread_text_count: result.unread_text_count + extra,
         },
       };
     });
@@ -125,6 +166,40 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, startRequest, update, updateReadState]);
 
+  const openConversation = useCallback(async (id: string) => {
+    if (!accessToken) return;
+    const record = dataRef.current[id];
+    const visitId = record?.visitId ?? createVisitId();
+    const { controller, key, version } = startRequest('read', id);
+    update(id, previous => ({
+      ...previous,
+      visitId: previous.visitId ?? visitId,
+      readLoading: true,
+      readError: '',
+    }));
+    try {
+      const result = await api.openConversationReadState(accessToken, id, visitId, controller.signal);
+      if (!controller.signal.aborted && generation.current === version) {
+        update(id, previous => ({
+          ...previous,
+          visitId: previous.visitId ?? visitId,
+          openedUnreadCount: result.opened_unread_count,
+        }));
+        updateReadState(id, {
+          last_read_seq: result.last_read_seq,
+          latest_seq: result.latest_seq,
+          unread_text_count: result.unread_text_count,
+        });
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) {
+        update(id, previous => ({ ...previous, readLoading: false, readError: errorMessage(cause) }));
+      }
+    } finally {
+      if (requests.current.get(key) === controller) requests.current.delete(key);
+    }
+  }, [accessToken, startRequest, update, updateReadState]);
+
   const loadHistory = useCallback(async (id: string) => {
     if (!accessToken) return;
     const { controller, key, version } = startRequest('history', id);
@@ -133,8 +208,21 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const page = await api.listMessages(accessToken, id, { limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
-      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, page.items, user?.id ?? '', !isMock), initialized: true, historyLoading: false, hasMore: page.has_more }));
-      if (activeId.current === id) engine.current?.subscribe(id, Math.max(0, ...dataRef.current[id].messages.map(message => message.seq)));
+      const loadedIds = page.items.map(message => message.id);
+      engine.current?.markSeen(loadedIds);
+      playback.current?.markKnownMessages(loadedIds);
+      const currentUserId = user?.id ?? '';
+      const ttsEnabled = currentUserId ? getTtsPreference(currentUserId, id) : false;
+      update(id, previous => ({
+        ...previous,
+        ...mergeConversationMessages(previous, page.items, currentUserId),
+        initialized: true,
+        historyLoading: false,
+        hasMore: page.has_more,
+        ttsEnabled,
+      }));
+      const maxSeq = Math.max(0, ...dataRef.current[id].messages.map(message => message.seq));
+      engine.current?.subscribe(id, maxSeq, { active: activeId.current === id });
     } catch (cause) {
       if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) update(id, previous => ({ ...previous, historyLoading: false, historyError: errorMessage(cause) }));
     } finally {
@@ -145,22 +233,57 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user || !accessToken) return;
     const version = generation.current;
-    if (isMock && !mockFactory.current) mockFactory.current = createMockSocketFactory({ user });
     let current: ChatConnection | undefined;
+    const playbackController = new LivePlaybackController({
+      currentUserId: user.id,
+      downloadAudio: (conversationId, attachmentId, signal) =>
+        api.downloadAttachment(accessToken, conversationId, attachmentId, signal),
+      synthesizeSpeech: (text, signal) => api.synthesizeSpeech(accessToken, text, signal),
+    });
+    playback.current = playbackController;
+    for (const audio of manualAudios.current) {
+      manualAudioCleanups.current.set(audio, playbackController.registerManualAudio(audio));
+    }
+    if (activeId.current) {
+      playbackController.setActiveConversation(activeId.current, getTtsPreference(user.id, activeId.current));
+    }
     try {
       current = new ChatConnection({
         accessToken, userId: user.id, url: socketUrl(),
-        socketFactory: isMock ? mockFactory.current! : undefined,
-        fetchMessages: async (id, options) => {
-          const remote = await api.listMessages(accessToken, id, options);
-          if (!isMock || !mockFactory.current) return remote;
-          const local = mockFactory.current.readMessages(id, options);
-          const merged = mergeMessages(remote.items, local.items).filter(message => message.seq > options.after_seq && message.seq <= options.through_seq);
-          return { items: merged.slice(0, options.limit), has_more: remote.has_more || local.has_more || merged.length > options.limit };
+        fetchMessages: (id, options) => api.listMessages(accessToken, id, options),
+        onMessages: batch => {
+          if (generation.current !== version || batch.length === 0) return;
+          const byConversation = new Map<string, Message[]>();
+          for (const message of batch) {
+            const list = byConversation.get(message.conversation_id) ?? [];
+            list.push(message);
+            byConversation.set(message.conversation_id, list);
+          }
+          for (const [conversationId, messages] of byConversation) {
+            update(conversationId, previous => {
+              const merged = mergeConversationMessages(previous, messages, user.id);
+              const unreadGrew =
+                conversationId !== activeId.current &&
+                Boolean(
+                  merged.readState &&
+                  previous.readState &&
+                  merged.readState.unread_text_count > previous.readState.unread_text_count,
+                );
+              return {
+                ...previous,
+                ...merged,
+                ...(unreadGrew ? { visitId: null, openedUnreadCount: 0 } : {}),
+              };
+            });
+          }
         },
-        onMessage: message => {
+        onBackfill: batch => {
+          if (generation.current !== version || batch.length === 0) return;
+          playbackController.markKnownMessages(batch.map(message => message.id));
+        },
+        onLiveMessage: message => {
           if (generation.current !== version) return;
-          update(message.conversation_id, previous => ({ ...previous, ...mergeConversationMessages(previous, [message], user.id, !isMock) }));
+          playbackController.enqueueMessage(message);
         },
         onState: next => { if (generation.current === version) setConnection(next); },
         onPending: next => { if (generation.current === version) setPending(next); },
@@ -169,13 +292,27 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       });
       engine.current = current;
       current.connect();
-      const selected = activeId.current;
-      if (selected && dataRef.current[selected]?.initialized) current.subscribe(selected, Math.max(0, ...dataRef.current[selected].messages.map(message => message.seq)));
+      if (activeId.current) current.setActiveConversation(activeId.current);
+      for (const [id, record] of Object.entries(dataRef.current)) {
+        if (record.initialized) {
+          const ids = record.messages.map(message => message.id);
+          playbackController.markKnownMessages(ids);
+          current.markSeen(ids);
+          current.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: id === activeId.current });
+        }
+      }
+      if (activeId.current) current.setActiveConversation(activeId.current);
     } catch (cause) {
       setConnection({ status: 'error', conversationId: activeId.current, latestSeq: 0, error: cause instanceof Error ? cause.message : 'Không thể mở kết nối trò chuyện.' });
     }
     return () => {
       generation.current += 1;
+      for (const unregister of manualAudioCleanups.current.values()) {
+        unregister();
+      }
+      manualAudioCleanups.current.clear();
+      playbackController.dispose();
+      if (playback.current === playbackController) playback.current = null;
       current?.close();
       engine.current = null;
       for (const controller of requests.current.values()) controller.abort();
@@ -183,29 +320,54 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, [accessToken, user, logout, update]);
 
+  const ensureConversations = useCallback((ids: string[]) => {
+    for (const id of ids) {
+      if (!id) continue;
+      const record = dataRef.current[id];
+      if (!record?.initialized && !requests.current.has(`history:${id}`)) void loadHistory(id);
+      if (id !== activeId.current && !record?.readState && !requests.current.has(`read:${id}`)) void loadReadState(id);
+    }
+  }, [loadHistory, loadReadState]);
+
   const activate = useCallback((id: string) => {
-    if (activeId.current !== id) setProtocolError('');
+    const switched = activeId.current !== id;
+    if (switched) {
+      setProtocolError('');
+      playback.current?.stopAll();
+    }
     activeId.current = id;
+    setActiveConversationId(id);
+    const ttsEnabled = user ? getTtsPreference(user.id, id) : false;
+    update(id, previous => (previous.ttsEnabled === ttsEnabled ? previous : { ...previous, ttsEnabled }));
+    playback.current?.setActiveConversation(id, ttsEnabled);
+    engine.current?.setActiveConversation(id);
     const record = dataRef.current[id];
     if (!record?.initialized) {
       if (!requests.current.has(`history:${id}`)) void loadHistory(id);
     } else {
-      engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)));
+      engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: true });
     }
-    if (!record?.readState && !requests.current.has(`read:${id}`)) void loadReadState(id);
-  }, [loadHistory, loadReadState]);
+    if (switched || !record?.visitId) void openConversation(id);
+  }, [loadHistory, openConversation, update, user]);
 
   const deactivate = useCallback((id: string) => {
     if (activeId.current !== id) return;
     activeId.current = null;
-    engine.current?.unsubscribe(id);
+    setActiveConversationId(null);
+    playback.current?.setActiveConversation(null, false);
+    playback.current?.stopAll();
+    engine.current?.setActiveConversation(null);
   }, []);
 
   const reload = useCallback((id: string) => {
     setProtocolError('');
     void loadHistory(id);
-    void loadReadState(id);
-  }, [loadHistory, loadReadState]);
+    if (activeId.current === id) {
+      void openConversation(id);
+    } else {
+      void loadReadState(id);
+    }
+  }, [loadHistory, loadReadState, openConversation]);
 
   const loadOlder = useCallback(async (id: string) => {
     const record = dataRef.current[id];
@@ -216,8 +378,11 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const page = await api.listMessages(accessToken, id, { before_seq: before, limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
+      const loadedIds = page.items.map(message => message.id);
+      engine.current?.markSeen(loadedIds);
+      playback.current?.markKnownMessages(loadedIds);
       const older = page.items.filter(message => message.seq < before);
-      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, older, user?.id ?? '', !isMock), hasMore: page.has_more && older.length > 0 }));
+      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, older, user?.id ?? ''), hasMore: page.has_more && older.length > 0 }));
     } catch (cause) {
       if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) update(id, previous => ({ ...previous, historyError: errorMessage(cause) }));
     } finally {
@@ -238,6 +403,77 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [connection.status, connection.conversationId]);
 
+  const sendAttachment = useCallback(async (
+    id: string,
+    kind: AttachmentKind,
+    file: Blob,
+    fileName?: string,
+  ): Promise<boolean> => {
+    if (!accessToken || !engine.current || !dataRef.current[id]?.initialized || connection.status !== 'connected' || connection.conversationId !== id) {
+      return false;
+    }
+    const { controller, key, version } = startRequest('upload', id);
+    update(id, previous => ({ ...previous, uploading: true, uploadError: '' }));
+    try {
+      const uploaded = await api.uploadAttachment(accessToken, id, kind, file, fileName, controller.signal);
+      if (controller.signal.aborted || generation.current !== version) return false;
+      if (!engine.current) {
+        update(id, previous => ({ ...previous, uploadError: 'Chưa kết nối với cuộc trò chuyện. Hãy kết nối rồi thử lại.' }));
+        return false;
+      }
+      engine.current.sendAttachment(id, uploaded);
+      setProtocolError('');
+      return true;
+    } catch (cause) {
+      if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) {
+        update(id, previous => ({ ...previous, uploadError: errorMessage(cause) }));
+      }
+      return false;
+    } finally {
+      if (requests.current.get(key) === controller) {
+        requests.current.delete(key);
+        if (!controller.signal.aborted && generation.current === version) {
+          update(id, previous => ({ ...previous, uploading: false }));
+        }
+      }
+    }
+  }, [accessToken, connection.conversationId, connection.status, startRequest, update]);
+
+  const clearUploadError = useCallback((id: string) => {
+    update(id, previous => (previous.uploadError ? { ...previous, uploadError: '' } : previous));
+  }, [update]);
+
+  const toggleTts = useCallback((id: string) => {
+    if (!user) return;
+    const previous = dataRef.current[id]?.ttsEnabled ?? getTtsPreference(user.id, id);
+    const next = !previous;
+    saveTtsPreference(user.id, id, next);
+    update(id, record => ({ ...record, ttsEnabled: next }));
+    if (activeId.current === id) {
+      playback.current?.setActiveConversation(id, next);
+      if (!next) playback.current?.stopAll();
+    }
+  }, [update, user]);
+
+  const stopAllPlayback = useCallback(() => {
+    playback.current?.stopAll();
+  }, []);
+
+  const registerAudioElement = useCallback((audio: HTMLAudioElement) => {
+    manualAudios.current.add(audio);
+    if (playback.current && !manualAudioCleanups.current.has(audio)) {
+      manualAudioCleanups.current.set(audio, playback.current.registerManualAudio(audio));
+    }
+    return () => {
+      manualAudios.current.delete(audio);
+      const unregister = manualAudioCleanups.current.get(audio);
+      if (unregister) {
+        manualAudioCleanups.current.delete(audio);
+        unregister();
+      }
+    };
+  }, []);
+
   const retryMessage = useCallback((id: string) => { setProtocolError(''); engine.current?.retry(id); }, []);
   const reconnect = useCallback(() => { setProtocolError(''); engine.current?.reconnect(); }, []);
 
@@ -249,7 +485,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     const { controller, key, version } = startRequest('mark', id);
     requests.current.get(`read:${id}`)?.abort();
     requests.current.get(`summary:${id}`)?.abort();
-    update(id, previous => ({ ...previous, markingRead: true, readLoading: false, readError: '', summary: null, summaryLoading: false, summaryError: '' }));
+    update(id, previous => ({ ...previous, markingRead: true, readLoading: false, readError: '', summaryLoading: false, summaryError: '' }));
     try {
       const result = await api.putReadState(accessToken, id, through, controller.signal);
       if (!controller.signal.aborted && generation.current === version) updateReadState(id, result);
@@ -263,11 +499,27 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const summarizeUnread = useCallback(async (id: string) => {
     const record = dataRef.current[id];
-    if (!accessToken || !record?.readState?.unread_text_count || record.summaryLoading || record.markingRead || record.readLoading) return;
+    const liveUnreadCount = record?.readState?.unread_text_count ?? 0;
+    const openedUnreadCount = record?.openedUnreadCount ?? 0;
+    if (
+      !accessToken ||
+      !record ||
+      (liveUnreadCount <= 0 && openedUnreadCount <= 0) ||
+      record.summaryLoading ||
+      record.markingRead ||
+      record.readLoading
+    ) {
+      return;
+    }
     const { controller, key, version } = startRequest('summary', id);
     update(id, previous => ({ ...previous, summary: null, summaryLoading: true, summaryError: '' }));
     try {
-      const summary = await api.createUnreadSummary(accessToken, id, controller.signal);
+      const summary = await api.createUnreadSummary(
+        accessToken,
+        id,
+        controller.signal,
+        liveUnreadCount > 0 ? undefined : (record.visitId ?? undefined),
+      );
       if (!controller.signal.aborted && generation.current === version) update(id, previous => ({ ...previous, summary }));
     } catch (cause) {
       if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) update(id, previous => ({ ...previous, summaryError: errorMessage(cause) }));
@@ -277,30 +529,130 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, startRequest, update]);
 
+  const summarizeRange = useCallback(async (id: string, range: SummaryRange) => {
+    if (!accessToken) return;
+    const { controller, key, version } = startRequest('rangeSummary', id);
+    update(id, previous => ({ ...previous, rangeSummary: null, rangeSummaryLoading: true, rangeSummaryError: '' }));
+    try {
+      const rangeSummary = await api.createConversationSummary(accessToken, id, range, controller.signal);
+      if (!controller.signal.aborted && generation.current === version) {
+        update(id, previous => ({ ...previous, rangeSummary }));
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) {
+        update(id, previous => ({ ...previous, rangeSummaryError: errorMessage(cause) }));
+      }
+    } finally {
+      if (!controller.signal.aborted && generation.current === version) {
+        update(id, previous => ({ ...previous, rangeSummaryLoading: false }));
+      }
+      if (requests.current.get(key) === controller) requests.current.delete(key);
+    }
+  }, [accessToken, startRequest, update]);
+
+  const cancelRangeSummary = useCallback((id: string) => {
+    const key = `rangeSummary:${id}`;
+    requests.current.get(key)?.abort();
+    requests.current.delete(key);
+    update(id, previous => (previous.rangeSummaryLoading ? { ...previous, rangeSummaryLoading: false } : previous));
+  }, [update]);
+
+  const clearRangeSummary = useCallback((id: string) => {
+    const key = `rangeSummary:${id}`;
+    requests.current.get(key)?.abort();
+    requests.current.delete(key);
+    update(id, previous =>
+      previous.rangeSummary === null && !previous.rangeSummaryLoading && previous.rangeSummaryError === ''
+        ? previous
+        : { ...previous, rangeSummary: null, rangeSummaryLoading: false, rangeSummaryError: '' },
+    );
+  }, [update]);
+
+  const activeRecord = activeConversationId ? conversations[activeConversationId] : undefined;
+  useEffect(() => {
+    const id = activeConversationId;
+    if (!id || !activeRecord) return;
+    if (
+      !activeRecord.initialized ||
+      activeRecord.historyLoading ||
+      !activeRecord.readState ||
+      activeRecord.readState.unread_text_count <= 0 ||
+      activeRecord.markingRead ||
+      activeRecord.readLoading ||
+      activeRecord.readError ||
+      activeRecord.summaryLoading ||
+      activeRecord.summary ||
+      activeRecord.summaryError ||
+      activeRecord.rangeSummaryLoading ||
+      activeRecord.messages.length === 0
+    ) {
+      return;
+    }
+    const through = Math.min(Math.max(...activeRecord.messages.map(message => message.seq)), activeRecord.readState.latest_seq);
+    if (through <= activeRecord.readState.last_read_seq) return;
+
+    const timer = window.setTimeout(() => {
+      if (activeId.current === id) void markRead(id);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [activeConversationId, activeRecord, markRead]);
+
   const value = useMemo<ChatRuntime>(() => ({
     conversations, connection: { ...connection, error: protocolError || connection.error }, pending,
-    activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread,
-  }), [conversations, connection, protocolError, pending, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread]);
+    ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError,
+    toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread,
+    summarizeRange, cancelRangeSummary, clearRangeSummary,
+  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread, summarizeRange, cancelRangeSummary, clearRangeSummary]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+}
+
+export function useChatRuntime(): ChatRuntime {
+  const runtime = useContext(ChatContext);
+  if (!runtime) throw new Error('useChatRuntime requires ChatRuntimeProvider');
+  return runtime;
 }
 
 export function useConversationChat(conversation: Conversation) {
   const { user } = useAuth();
   const runtime = useContext(ChatContext);
   if (!runtime) throw new Error('useConversationChat requires ChatRuntimeProvider');
-  const { activate, deactivate } = runtime;
+  const { activate, deactivate, summarizeRange, cancelRangeSummary, clearRangeSummary } = runtime;
   const id = conversation.id;
   useEffect(() => {
     activate(id);
     return () => deactivate(id);
   }, [id, activate, deactivate]);
-  const data = runtime.conversations[id] ?? initialData;
+  const summarizeRangeForConversation = useCallback(
+    (range: SummaryRange) => summarizeRange(id, range),
+    [summarizeRange, id],
+  );
+  const cancelRangeSummaryForConversation = useCallback(
+    () => cancelRangeSummary(id),
+    [cancelRangeSummary, id],
+  );
+  const clearRangeSummaryForConversation = useCallback(
+    () => clearRangeSummary(id),
+    [clearRangeSummary, id],
+  );
+  const data = runtime.conversations[id] ?? {
+    ...initialData,
+    ttsEnabled: user ? getTtsPreference(user.id, id) : false,
+  };
   return {
-    ...data, isMock, connection: runtime.connection,
+    ...data, connection: runtime.connection,
     pending: runtime.pending.filter(message => message.conversationId === id && !data.messages.some(committed => committed.sender.id === user?.id && committed.client_message_id === message.clientMessageId)),
     loadOlder: () => { void runtime.loadOlder(id); }, reloadHistory: () => runtime.reload(id),
-    sendText: (text: string) => runtime.sendText(id, text), retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,
+    sendText: (text: string) => runtime.sendText(id, text),
+    sendAttachment: (kind: AttachmentKind, file: Blob, fileName?: string) => runtime.sendAttachment(id, kind, file, fileName),
+    clearUploadError: () => runtime.clearUploadError(id),
+    toggleTts: () => runtime.toggleTts(id),
+    stopAllPlayback: runtime.stopAllPlayback,
+    registerAudioElement: runtime.registerAudioElement,
+    retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,
     markRead: () => { void runtime.markRead(id); }, summarizeUnread: () => { void runtime.summarizeUnread(id); },
+    summarizeRange: summarizeRangeForConversation,
+    cancelRangeSummary: cancelRangeSummaryForConversation,
+    clearRangeSummary: clearRangeSummaryForConversation,
   };
 }

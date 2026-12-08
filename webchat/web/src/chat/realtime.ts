@@ -1,4 +1,10 @@
-import { isAbortError, type Message, type MessagePage } from '../lib/api'
+import {
+  isAbortError,
+  type Attachment,
+  type Message,
+  type MessagePage,
+  type OutgoingContent,
+} from '../lib/api'
 
 export interface ChatSocket {
   readonly readyState: number
@@ -20,6 +26,8 @@ export interface PendingMessage {
   clientMessageId: string
   conversationId: string
   text: string
+  content?: OutgoingContent
+  attachment?: Attachment
   createdAt: string
   status: 'sending' | 'failed'
   error?: string
@@ -44,7 +52,10 @@ export interface ChatConnectionOptions {
   userId: string
   url: string
   fetchMessages: (conversationId: string, options: BackfillOptions) => Promise<MessagePage>
-  onMessage: (message: Message) => void
+  onMessage?: (message: Message) => void
+  onMessages?: (messages: Message[]) => void
+  onLiveMessage?: (message: Message) => void
+  onBackfill?: (messages: Message[]) => void
   onState: (state: ConnectionState) => void
   onPending: (pending: PendingMessage[]) => void
   onError: (error: RealtimeError) => void
@@ -70,6 +81,7 @@ interface Room {
   subscribeRequestId?: string
 }
 interface PendingRecord extends PendingMessage {
+  content: OutgoingContent
   canRetry: boolean
   needsReplay: boolean
   requestId?: string
@@ -99,7 +111,17 @@ function isMessage(value: unknown): value is Message {
     !object(value.content)) return false
   if (value.content.type === 'text') return typeof value.content.text === 'string'
   return (value.content.type === 'audio' || value.content.type === 'file') &&
-    object(value.content.attachment) && typeof value.content.attachment.file_name === 'string'
+    object(value.content.attachment) &&
+    typeof value.content.attachment.id === 'string' &&
+    value.content.attachment.id.length > 0 &&
+    typeof value.content.attachment.file_name === 'string'
+}
+
+function matchesPendingContent(message: Message, expected: OutgoingContent): boolean {
+  if (expected.type === 'text') {
+    return message.content.type === 'text' && message.content.text === expected.text
+  }
+  return message.content.type === expected.type && message.content.attachment.id === expected.attachment_id
 }
 
 /** One instance belongs to one authenticated tab. close() cancels all asynchronous work. */
@@ -136,18 +158,34 @@ export class ChatConnection {
     this.openSocket(false)
   }
 
-  subscribe(conversationId: string, lastSeenSeq: number): void {
+  subscribe(conversationId: string, lastSeenSeq: number, options?: { active?: boolean }): void {
     if (!sequence(lastSeenSeq)) throw new Error('Mốc tin nhắn không hợp lệ.')
-    this.activeConversation = conversationId
+    const active = options?.active ?? true
+    if (active || this.activeConversation === null) this.activeConversation = conversationId
     let room = this.rooms.get(conversationId)
     if (!room) {
       room = { id: conversationId, lastSeenSeq, latestSeq: lastSeenSeq, status: 'idle', buffer: new Map() }
       this.rooms.set(conversationId, room)
     } else {
       room.lastSeenSeq = Math.max(room.lastSeenSeq, lastSeenSeq)
+      room.latestSeq = Math.max(room.latestSeq, room.lastSeenSeq)
     }
     if (this.authenticated && (room.status === 'idle' || room.status === 'failed')) this.subscribeRoom(room)
-    else if (room.status === 'ready') this.state('connected')
+    else if (room.status === 'ready' && this.activeConversation === conversationId) this.state('connected')
+  }
+
+  setActiveConversation(conversationId: string | null): void {
+    this.activeConversation = conversationId
+    if (!this.authenticated) return
+    if (!conversationId) {
+      this.state('connected')
+      return
+    }
+    const room = this.rooms.get(conversationId)
+    if (!room) return
+    if (room.status === 'ready') this.state('connected')
+    else if (room.status === 'subscribing' || room.status === 'syncing') this.state('syncing')
+    else if (room.status === 'failed') this.state('error')
   }
 
   unsubscribe(conversationId: string): void {
@@ -162,22 +200,56 @@ export class ChatConnection {
     }, { conversationId })
   }
 
+  markSeen(messageIds: Iterable<string>): void {
+    for (const id of messageIds) {
+      if (id) this.seen.add(id)
+    }
+  }
+
   send(conversationId: string, text: string): string {
     if ([...text].length < 1 || [...text].length > 4000) throw new Error('Tin nhắn cần có 1–4000 ký tự.')
-    const id = crypto.randomUUID()
     const record: PendingRecord = {
-      clientMessageId: id, conversationId, text, createdAt: new Date().toISOString(),
-      status: 'sending', canRetry: true, needsReplay: true,
+      clientMessageId: crypto.randomUUID(),
+      conversationId,
+      text,
+      content: { type: 'text', text },
+      createdAt: new Date().toISOString(),
+      status: 'sending',
+      canRetry: true,
+      needsReplay: true,
     }
-    this.pending.set(id, record)
-    const room = this.rooms.get(conversationId)
+    return this.enqueuePending(record)
+  }
+
+  sendAttachment(conversationId: string, attachment: Attachment): string {
+    if (!attachment || typeof attachment.id !== 'string' || !attachment.id.trim() ||
+      (attachment.kind !== 'audio' && attachment.kind !== 'file')) {
+      throw new Error('Tệp đính kèm không hợp lệ.')
+    }
+    const record: PendingRecord = {
+      clientMessageId: crypto.randomUUID(),
+      conversationId,
+      text: attachment.file_name,
+      content: { type: attachment.kind, attachment_id: attachment.id },
+      attachment,
+      createdAt: new Date().toISOString(),
+      status: 'sending',
+      canRetry: true,
+      needsReplay: true,
+    }
+    return this.enqueuePending(record)
+  }
+
+  private enqueuePending(record: PendingRecord): string {
+    this.pending.set(record.clientMessageId, record)
+    const room = this.rooms.get(record.conversationId)
     if (!room || this.stopped || this.exhausted || room.status === 'failed') {
       this.failPending(record, 'Chưa kết nối với cuộc trò chuyện. Hãy kết nối rồi thử lại.', true)
     } else {
       this.notifyPending()
-      this.flushPending(conversationId)
+      this.flushPending(record.conversationId)
     }
-    return id
+    return record.clientMessageId
   }
 
   /** Retry is explicit after an ACK timeout or retryable server error; content and client id are unchanged. */
@@ -224,8 +296,18 @@ export class ChatConnection {
   }
 
   private notifyPending(): void {
-    this.options.onPending([...this.pending.values()].map(({ clientMessageId, conversationId, text, createdAt, status, error, canRetry }) => ({
-      clientMessageId, conversationId, text, createdAt, status, retryable: canRetry, ...(error ? { error } : {}),
+    this.options.onPending([...this.pending.values()].map(({
+      clientMessageId, conversationId, text, content, attachment, createdAt, status, error, canRetry,
+    }) => ({
+      clientMessageId,
+      conversationId,
+      text,
+      content,
+      ...(attachment ? { attachment } : {}),
+      createdAt,
+      status,
+      retryable: canRetry,
+      ...(error ? { error } : {}),
     })))
   }
 
@@ -351,7 +433,9 @@ export class ChatConnection {
       } else if (request?.kind === 'subscribe' && request.conversationId) {
         const room = this.rooms.get(request.conversationId)
         if (room) this.failRoom(room, error.message, error.retryable)
-        this.state('error', error.message)
+        if (!this.activeConversation || this.activeConversation === request.conversationId) {
+          this.state('error', error.message)
+        }
       }
       this.options.onError(error)
       return
@@ -380,8 +464,8 @@ export class ChatConnection {
       const room = this.rooms.get(request.conversationId!)
       if (!room || room.subscribeRequestId !== requestId) return
       room.status = 'syncing'
-      room.latestSeq = Math.max(room.lastSeenSeq, frame.latest_seq)
-      this.state('syncing')
+      room.latestSeq = Math.max(room.latestSeq, room.lastSeenSeq, frame.latest_seq)
+      if (!this.activeConversation || this.activeConversation === room.id) this.state('syncing')
       void this.backfill(room, frame.latest_seq, this.generation)
       return
     }
@@ -395,9 +479,9 @@ export class ChatConnection {
         frame.message.client_message_id !== request.clientMessageId || frame.message.conversation_id !== request.conversationId ||
         frame.message.sender.id !== this.options.userId) return this.invalidFrame()
       const pending = this.pending.get(request.clientMessageId!)
-      if (pending && (frame.message.content.type !== 'text' || frame.message.content.text !== pending.text)) return this.invalidFrame()
+      if (pending && !matchesPendingContent(frame.message, pending.content)) return this.invalidFrame()
       this.finishRequest(requestId)
-      this.deliver(frame.message)
+      this.deliverBatch([frame.message])
       this.markConnected()
       return
     }
@@ -405,10 +489,18 @@ export class ChatConnection {
       if (!isMessage(frame.message)) return this.invalidFrame()
       const room = this.rooms.get(frame.message.conversation_id)
       if (!room) return
-      if (room.status !== 'ready') room.buffer.set(frame.message.id, frame.message)
-      else {
-        this.deliver(frame.message)
-        this.state('connected')
+      if (room.status !== 'ready') {
+        room.buffer.set(frame.message.id, frame.message)
+        room.latestSeq = Math.max(room.latestSeq, frame.message.seq)
+      } else {
+        const isFreshLive = !this.seen.has(frame.message.id)
+        this.deliverBatch([frame.message])
+        if (!this.activeConversation || this.rooms.get(this.activeConversation)?.status === 'ready') {
+          this.state('connected')
+        }
+        if (isFreshLive && this.seen.has(frame.message.id)) {
+          this.options.onLiveMessage?.(frame.message)
+        }
       }
       return
     }
@@ -421,9 +513,10 @@ export class ChatConnection {
 
   private subscribeRoom(room: Room): void {
     room.controller?.abort()
+    room.controller = undefined
     room.status = 'subscribing'
     room.buffer.clear()
-    this.state('syncing')
+    if (!this.activeConversation || this.activeConversation === room.id) this.state('syncing')
     room.subscribeRequestId = this.writeRequest('subscribe', { type: 'conversation.subscribe', conversation_id: room.id }, { conversationId: room.id })
   }
 
@@ -442,15 +535,23 @@ export class ChatConnection {
         if (!page || !Array.isArray(page.items) || typeof page.has_more !== 'boolean' ||
           page.items.some(item => !isMessage(item) || item.conversation_id !== room.id)) throw new Error('Lịch sử trả về không hợp lệ.')
         const items = page.items.filter(item => item.seq > cursor && item.seq <= snapshot)
-        if (!items.length) throw new Error('Chưa tải đủ phần lịch sử bị thiếu. Hãy thử kết nối lại.')
-        for (const item of items) collected.set(item.id, item)
-        cursor = Math.max(...items.map(item => item.seq))
-        if (!page.has_more && cursor < snapshot) throw new Error('Máy chủ chưa trả đủ lịch sử đến mốc đồng bộ.')
+        if (items.length > 0) {
+          for (const item of items) collected.set(item.id, item)
+          cursor = Math.max(...items.map(item => item.seq))
+        }
+        if (page.has_more) {
+          if (items.length === 0) throw new Error('Chưa tải đủ phần lịch sử bị thiếu. Hãy thử kết nối lại.')
+        } else {
+          room.lastSeenSeq = Math.max(room.lastSeenSeq, snapshot, cursor)
+          break
+        }
       }
       if (!current()) return
       for (const item of room.buffer.values()) collected.set(item.id, item)
       room.buffer.clear()
-      for (const message of [...collected.values()].sort((a, b) => a.seq - b.seq)) this.deliver(message)
+      const merged = [...collected.values()].sort((a, b) => a.seq - b.seq)
+      this.deliverBatch(merged)
+      if (merged.length > 0) this.options.onBackfill?.(merged)
       room.status = 'ready'
       room.controller = undefined
       this.markConnected()
@@ -459,7 +560,7 @@ export class ChatConnection {
       if (!current() || isAbortError(error)) return
       const message = error instanceof Error ? error.message : 'Không thể đồng bộ lịch sử. Vui lòng thử kết nối lại.'
       this.failRoom(room, message, true)
-      this.state('error', message)
+      if (!this.activeConversation || this.activeConversation === room.id) this.state('error', message)
       this.options.onError({ code: 'CHAT_UNAVAILABLE', message, retryable: true })
     }
   }
@@ -471,26 +572,40 @@ export class ChatConnection {
     }
   }
 
-  private deliver(message: Message): void {
-    const record = this.pending.get(message.client_message_id)
-    if (record && message.sender.id === this.options.userId && record.conversationId === message.conversation_id) {
-      if (message.content.type !== 'text' || message.content.text !== record.text) {
-        this.failPending(record, 'Mã tin nhắn đã được dùng cho nội dung khác.', false)
-        this.options.onError({ code: 'CLIENT_MESSAGE_ID_CONFLICT', message: record.error!, retryable: false })
-        return
+  private deliverBatch(messages: Message[]): void {
+    if (messages.length === 0) return
+    const sorted = [...new Map(messages.map(message => [message.id, message])).values()].sort((a, b) => a.seq - b.seq)
+    const deliverable: Message[] = []
+    let pendingRemoved = false
+    for (const message of sorted) {
+      const record = this.pending.get(message.client_message_id)
+      if (record && message.sender.id === this.options.userId && record.conversationId === message.conversation_id) {
+        if (!matchesPendingContent(message, record.content)) {
+          const conflictMessage = 'Mã tin nhắn đã được dùng cho nội dung khác.'
+          this.failPending(record, conflictMessage, false)
+          this.options.onError({ code: 'CLIENT_MESSAGE_ID_CONFLICT', message: conflictMessage, retryable: false })
+          continue
+        }
+        if (record.requestId) this.finishRequest(record.requestId)
+        this.pending.delete(record.clientMessageId)
+        pendingRemoved = true
       }
-      if (record.requestId) this.finishRequest(record.requestId)
-      this.pending.delete(record.clientMessageId)
-      this.notifyPending()
+      const room = this.rooms.get(message.conversation_id)
+      if (room) {
+        room.lastSeenSeq = Math.max(room.lastSeenSeq, message.seq)
+        room.latestSeq = Math.max(room.latestSeq, message.seq)
+      }
+      if (this.seen.has(message.id)) continue
+      this.seen.add(message.id)
+      deliverable.push(message)
     }
-    const room = this.rooms.get(message.conversation_id)
-    if (room) {
-      room.lastSeenSeq = Math.max(room.lastSeenSeq, message.seq)
-      room.latestSeq = Math.max(room.latestSeq, message.seq)
+    if (pendingRemoved) this.notifyPending()
+    if (deliverable.length > 0) {
+      this.options.onMessages?.(deliverable)
+      if (this.options.onMessage) {
+        for (const message of deliverable) this.options.onMessage(message)
+      }
     }
-    if (this.seen.has(message.id)) return
-    this.seen.add(message.id)
-    this.options.onMessage(message)
   }
 
   private flushPending(conversationId: string): void {
@@ -500,13 +615,18 @@ export class ChatConnection {
       record.needsReplay = false
       this.writeRequest('send', {
         type: 'message.send', conversation_id: conversationId,
-        client_message_id: record.clientMessageId, content: { type: 'text', text: record.text },
+        client_message_id: record.clientMessageId, content: record.content,
       }, { conversationId, clientMessageId: record.clientMessageId })
     }
   }
 
   private markConnected(): void {
-    if ([...this.rooms.values()].some(room => room.status !== 'ready')) return
+    if (this.activeConversation) {
+      const activeRoom = this.rooms.get(this.activeConversation)
+      if (activeRoom && activeRoom.status !== 'ready') return
+    } else if ([...this.rooms.values()].some(room => room.status !== 'ready')) {
+      return
+    }
     this.reconnectAttempt = 0
     this.state('connected')
   }
