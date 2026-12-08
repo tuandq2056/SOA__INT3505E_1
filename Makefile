@@ -15,7 +15,8 @@ DC = GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) MINIO_ACCESS_KEY=$(MINIO_
         identity social chat gateway web db \
         down clean ps logs seed test test-e2e test-ui test-schema test-load test-benchmark \
         test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf test-identity-hardcore \
-        gen-newman test-newman-generated test-locust test-locust-headless
+        gen-newman test-newman-generated test-locust test-locust-headless \
+        unit-test integration-test e2e-test locust
 
 help:
 	@echo "WebChat SOA - Makefile"
@@ -31,13 +32,16 @@ help:
 	@echo "  make up-web-dev   Khoi chay Frontend Vite dev HMR (port $(VITE_PORT) -> GATEWAY_PORT=$(GATEWAY_PORT))"
 	@echo ""
 	@echo "Quan ly & Kiem thu:"
-	@echo "  make ps           Xem trang thai cac container"
-	@echo "  make logs [S=svc] Xem log (vd: make logs S=identity)"
-	@echo "  make seed         Seed du lieu mau (long/lam/nghia/tuan + test1..test10)"
-	@echo "  make test         Chay contract checks + frontend unit tests + build"
-	@echo "  make test-e2e     Chay full API + WS + Playwright UI E2E (qua GATEWAY_PORT=$(GATEWAY_PORT))"
-	@echo "  make down         Tat tat ca container"
-	@echo "  make clean        Tat va xoa volumes DB"
+	@echo "  make ps               Xem trang thai cac container"
+	@echo "  make logs [S=svc]     Xem log (vd: make logs S=identity)"
+	@echo "  make seed             Seed du lieu mau (long/lam/nghia/tuan + test1..test10)"
+	@echo "  make unit-test        Chay Unit tests + Coverage cho Identity va in bao cao"
+	@echo "  make integration-test Chay Schema + OWASP Probe + Chaos Redis cho Identity va in bao cao"
+	@echo "  make e2e-test         Chay Portman + Schemathesis-Newman + WS + Playwright E2E va in bao cao"
+	@echo "  make locust           Chay 5 loai test tai (Smoke/Load/Stress/Spike/Soak) + RED/USE/SLO + PNG chart"
+	@echo "  make test-locust      Bat Locust Web UI tai http://127.0.0.1:8089"
+	@echo "  make down             Tat tat ca container"
+	@echo "  make clean            Tat va xoa volumes DB"
 	@echo ""
 	@echo "Ghi chu: Neu cong 8080 dang ban, chay voi GATEWAY_PORT=18080 (vd: make up-all GATEWAY_PORT=18080)"
 
@@ -152,23 +156,39 @@ test-newman-generated:
 		-d webchat/apitest/generated/schemathesis_newman_data.json \
 		--folder "Integration Tests" --env-var "base_url=http://127.0.0.1:$(GATEWAY_PORT)" --bail
 
-test-locust:
-	@command -v locust >/dev/null 2>&1 || python3 -c "import locust" >/dev/null 2>&1 || { \
-		echo "Chua cai locust. Cai nhanh: pip install -r webchat/apitest/requirements-locust.txt"; exit 1; \
-	}
-	LOCUST_SCOPE=$${LOCUST_SCOPE:-all} python3 -m locust -f webchat/apitest/locustfile.py \
+VENV_DIR ?= .venv
+VENV_PY := $(CURDIR)/$(VENV_DIR)/bin/python
+VENV_STAMP := $(VENV_DIR)/.ready
+
+$(VENV_STAMP): webchat/services/identity/requirements-dev.txt webchat/apitest/requirements-locust.txt
+	@if [ ! -x "$(VENV_PY)" ]; then python3 -m venv "$(VENV_DIR)"; fi
+	@"$(VENV_PY)" -m pip install --quiet --upgrade pip
+	@"$(VENV_PY)" -m pip install --quiet -r webchat/services/identity/requirements-dev.txt -r webchat/apitest/requirements-locust.txt pytest-cov matplotlib
+	@touch "$@"
+
+unit-test: $(VENV_STAMP)
+	@GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) "$(VENV_PY)" webchat/apitest/suite_report.py unit
+
+integration-test: $(VENV_STAMP)
+	@GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) "$(VENV_PY)" webchat/apitest/suite_report.py integration
+
+e2e-test: $(VENV_STAMP)
+	@GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) "$(VENV_PY)" webchat/apitest/suite_report.py e2e
+
+locust: $(VENV_STAMP)
+	@GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) "$(VENV_PY)" webchat/apitest/suite_report.py locust
+
+test-locust: $(VENV_STAMP)
+	LOCUST_SCOPE=$${LOCUST_SCOPE:-all} "$(VENV_PY)" -m locust -f webchat/apitest/locustfile.py \
 		--host http://127.0.0.1:$(GATEWAY_PORT) --web-port $${LOCUST_WEB_PORT:-8089}
 
-test-locust-headless:
-	@command -v locust >/dev/null 2>&1 || python3 -c "import locust" >/dev/null 2>&1 || { \
-		echo "Chua cai locust. Cai nhanh: pip install -r webchat/apitest/requirements-locust.txt"; exit 1; \
-	}
+test-locust-headless: $(VENV_STAMP)
 	@mkdir -p webchat/apitest/reports
 	LOCUST_SCOPE=$${LOCUST_SCOPE:-all} \
 	LOCUST_MAX_ERROR_RATE=$${LOCUST_MAX_ERROR_RATE:-0.01} \
 	LOCUST_MAX_P95_MS=$${LOCUST_MAX_P95_MS:-0} \
 	LOCUST_MAX_P99_MS=$${LOCUST_MAX_P99_MS:-0} \
-		python3 -m locust -f webchat/apitest/locustfile.py \
+		"$(VENV_PY)" -m locust -f webchat/apitest/locustfile.py \
 			--host http://127.0.0.1:$(GATEWAY_PORT) \
 			--headless -u $${LOCUST_USERS:-20} -r $${LOCUST_SPAWN_RATE:-5} -t $${LOCUST_TIME:-20s} \
 			--only-summary \
@@ -176,5 +196,3 @@ test-locust-headless:
 			--html webchat/apitest/reports/locust_report.html
 
 test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf
-
-
