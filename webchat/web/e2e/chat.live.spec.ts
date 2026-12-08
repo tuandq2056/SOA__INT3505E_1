@@ -463,6 +463,23 @@ test('transitions receipt from Đã nhận to Đã đọc on peer read and auto-
 
   server.markPeerRead(13);
   await expect(page.getByTestId('message-receipt')).toContainText('Đã đọc');
+
+  // Leaving right after a live message is spoken (before 600ms markRead) and returning must not replay it twice.
+  server.receive('Tin live phát một lần');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc', 'Tin live phát một lần']);
+
+  await page.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+  await page.getByRole('button', { name: 'Tin nhắn', exact: true }).click();
+  await page.locator('.conversation-item', { hasText: 'lam' }).click();
+  await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible();
+  await expect.poll(() => server.openVisits.size).toBe(2);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
+    'Tin chưa đọc',
+    'Tin live phát một lần',
+  ]);
 });
 
 test('clears unread highlight border when dismissing summary or leaving and reopening conversation', async ({ page }) => {
