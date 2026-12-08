@@ -64,6 +64,7 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     return route.fulfill({ json: { items: eligible.slice(0, limit), has_more: eligible.length > limit } });
   });
   let firstRead = true;
+  let peerLastRead = 10;
   await page.route('**/read-state/open', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
     expect(route.request().method()).toBe('POST');
@@ -87,6 +88,10 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
       },
     });
     resolveRead();
+  });
+  await page.route('**/read-state/receipt', async route => {
+    expect(route.request().method()).toBe('GET');
+    await route.fulfill({ json: { peer_last_read_seq: peerLastRead } });
   });
   await page.route('**/read-state', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
@@ -192,6 +197,17 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     },
     async closeServerSocket(code = 1012, reason = 'forced disconnect') {
       await socket?.close({ code, reason });
+    },
+    markPeerRead(seq: number) {
+      peerLastRead = Math.max(peerLastRead, seq);
+      socket!.send(
+        JSON.stringify({
+          type: 'read_state.updated',
+          conversation_id: conversationId,
+          reader_id: lam.id,
+          last_read_seq: peerLastRead,
+        }),
+      );
     },
   };
 }
@@ -387,4 +403,61 @@ test('clicking unread section summarizes unread messages and enabling auto-read 
   expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
     'Tin chưa đọc',
   ]);
+});
+
+test('transitions receipt from Đã nhận to Đã đọc on peer read and auto-plays unread messages when reopening a TTS-enabled room', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      'webchat.tts.v1',
+      JSON.stringify({ 'a1000000-0000-4000-8000-000000000001:c1000000-0000-4000-8000-000000000001': true }),
+    );
+    const spoken: string[] = [];
+    (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken = spoken;
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text = '') { this.text = text; }
+    }
+    (window as unknown as { SpeechSynthesisUtterance: typeof FakeUtterance }).SpeechSynthesisUtterance = FakeUtterance;
+    const synth = {
+      paused: false,
+      getVoices: () => [{ lang: 'vi-VN', name: 'VI', default: true, localService: true, voiceURI: 'vi-VN' }],
+      resume: () => {},
+      cancel: () => {},
+      speak: (u: FakeUtterance) => {
+        spoken.push(u.text);
+        window.setTimeout(() => u.onend?.(), 20);
+      },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => synth });
+  });
+
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  // Reopening room with TTS already enabled auto-plays unread peer message without clicking tts-toggle.
+  await expect(page.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc']);
+
+  // Sending a new own message shows Đã nhận until peer reads it, then transitions to Đã đọc.
+  const input = page.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+  await input.fill('Tin mới kiểm tra đã đọc');
+  await input.press('Enter');
+  await expect(page.getByTestId('message')).toHaveCount(4);
+  await expect(page.getByTestId('message-receipt')).toContainText('Đã nhận');
+
+  server.markPeerRead(13);
+  await expect(page.getByTestId('message-receipt')).toContainText('Đã đọc');
 });

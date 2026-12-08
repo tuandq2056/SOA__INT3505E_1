@@ -122,8 +122,8 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       });
       expect(layoutMetrics.docScrollHeight).toBeLessThanOrEqual(layoutMetrics.winInnerHeight + 1);
       expect(layoutMetrics.areaScrollHeight).toBeGreaterThan(layoutMetrics.areaClientHeight);
-      await expect(convPanelA.getByTestId('message-receipt')).toContainText('Đã nhận');
-      await expect(convPanelB.getByTestId('message-receipt')).toContainText('Đã nhận');
+      await expect(convPanelA.getByTestId('message-receipt')).toContainText('Đã đọc', { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message-receipt')).toContainText('Đã đọc', { timeout: 10_000 });
       await expect(convPanelB.getByRole('button', { name: 'Đánh dấu đã đọc' })).toHaveCount(0);
 
       // 8. User B reloads page -> views latest 30, scrolls .message-area scrollbar up to top to auto-paginate older messages (before_seq)
@@ -623,6 +623,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await draftA.press('Enter');
       await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 10_000 });
       await expect(convPanelA.getByTestId('message')).toHaveCount(2, { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message-receipt')).toContainText('Đã nhận');
 
       const groupRoomItemB = pageB
         .locator('.conversation-list .conversation-item')
@@ -633,6 +634,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await expect(convPanelB.locator('.chat-heading-title h2')).toHaveText('Nhóm Đồ Án Tuần 15');
       await expect(convPanelB.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
       await expect(convPanelB.getByTestId('message')).toHaveCount(2, { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message-receipt')).toContainText('Đã đọc', { timeout: 10_000 });
       await expect(convPanelB.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Báo cáo kiến trúc hướng dịch vụ tuần 15');
       await expect(convPanelB.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Tin thảo luận thông thường');
 

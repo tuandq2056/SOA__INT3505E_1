@@ -555,4 +555,24 @@ describe('AsyncAPI chat protocol', () => {
     socket.server({ type: 'message.created', message: livePeer })
     expect(h.onLiveMessage).toHaveBeenCalledTimes(1)
   })
+
+  it('forwards valid read_state.updated frames to onReadUpdate without halting connection', async () => {
+    const onReadUpdate = vi.fn()
+    const h = harness({ onReadUpdate })
+    const socket = start(h, 2, 0)
+
+    socket.server({
+      type: 'read_state.updated',
+      conversation_id: conversationId,
+      reader_id: peerId,
+      last_read_seq: 18,
+    })
+
+    expect(onReadUpdate).toHaveBeenCalledExactlyOnceWith({
+      conversationId,
+      readerId: peerId,
+      lastReadSeq: 18,
+    })
+    expect(h.onError).not.toHaveBeenCalled()
+  })
 })
