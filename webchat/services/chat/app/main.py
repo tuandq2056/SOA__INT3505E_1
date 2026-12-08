@@ -14,6 +14,7 @@ from .read_state import router as read_state_router
 from .security import SocialPermissions, Tokens
 from .socket import Rooms, chat_socket
 from .summary import OllamaSummarizer, router as summary_router
+from .transcription import VoiceTranscriber
 
 
 @asynccontextmanager
@@ -31,6 +32,7 @@ async def lifespan(app):
             state.summarizer = OllamaSummarizer(ollama, os.getenv("OLLAMA_MODEL", "qwen3:4b-instruct"),
                                                 int(os.getenv("OLLAMA_NUM_THREADS", "4")))
             state.store = Postgres(pool)
+            state.transcriber = VoiceTranscriber(pool, state.objects)
             state.rooms = Rooms()
             state.wake = asyncio.Event()
             worker = asyncio.create_task(relay(state.store, state.rooms.publish, state.wake))

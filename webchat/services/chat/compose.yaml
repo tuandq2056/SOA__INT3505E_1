@@ -44,6 +44,7 @@ services:
       db: {condition: service_healthy}
   chat:
     <<: *chat
+    volumes: [whisper_models:/home/chat/.cache/huggingface]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -58,5 +59,6 @@ services:
     depends_on:
       chat: {condition: service_healthy}
 volumes:
+  whisper_models:
   pgdata:
   objects:
