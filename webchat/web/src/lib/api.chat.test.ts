@@ -264,7 +264,8 @@ describe('chat REST contract', () => {
     const blob = await api.downloadAttachment('opaque-token', 'conv /1', 'att /1', controller.signal)
 
     expect(jsonSpy).not.toHaveBeenCalled()
-    expect(blob).toBeInstanceOf(Blob)
+    expect(Object.prototype.toString.call(blob)).toBe('[object Blob]')
+    expect(blob.type).toBe('image/png')
     expect(blob.size).toBe(4)
     expect(fetch).toHaveBeenCalledWith(
       `${apiBaseUrl}/api/v1/conversations/conv%20%2F1/attachments/att%20%2F1/content`,
