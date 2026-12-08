@@ -8,6 +8,7 @@ import type {
   GroupConversation,
   Message,
   PublicUser,
+  SummaryRange,
 } from '../lib/api';
 import type { ConnectionState } from '../chat/realtime';
 import { useConversationChat } from '../chat/useConversationChat';
@@ -18,6 +19,38 @@ import '../chat.css';
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_RECORDING_SECONDS = 295;
+
+type SummaryPreset = '1h' | 'today' | '24h' | '7d' | 'custom';
+
+const SUMMARY_PRESETS: ReadonlyArray<{ id: SummaryPreset; label: string }> = [
+  { id: '1h', label: '1 giờ qua' },
+  { id: 'today', label: 'Hôm nay' },
+  { id: '24h', label: '24 giờ qua' },
+  { id: '7d', label: '7 ngày qua' },
+  { id: 'custom', label: 'Tùy chỉnh' },
+];
+
+function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function buildPresetRange(preset: Exclude<SummaryPreset, 'custom'>): { start_at: string; end_before: string } {
+  const now = Date.now();
+  const end_before = new Date(now + 1000).toISOString();
+  if (preset === '1h') {
+    return { start_at: new Date(now - 60 * 60 * 1000).toISOString(), end_before };
+  }
+  if (preset === 'today') {
+    const today = new Date(now);
+    const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
+    return { start_at: midnight.toISOString(), end_before };
+  }
+  if (preset === '24h') {
+    return { start_at: new Date(now - 24 * 60 * 60 * 1000).toISOString(), end_before };
+  }
+  return { start_at: new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString(), end_before };
+}
 
 const connectionLabels: Record<ConnectionState['status'], string> = {
   connecting: 'Đang kết nối…',
@@ -361,15 +394,33 @@ export function ConversationPanel({
     readState,
     readLoading,
     readError,
+    openedUnreadCount,
     summary,
     summaryLoading,
     summaryError,
     summarizeUnread,
+    rangeSummary,
+    rangeSummaryLoading,
+    rangeSummaryError,
+    summarizeRange,
+    cancelRangeSummary,
+    clearRangeSummary,
   } = useConversationChat(conversation);
 
   const [draft, setDraft] = useState('');
   const [draftError, setDraftError] = useState('');
   const [summaryDismissed, setSummaryDismissed] = useState(false);
+
+  const [aiSummaryOpen, setAiSummaryOpen] = useState(false);
+  const [summaryPreset, setSummaryPreset] = useState<SummaryPreset>('24h');
+  const [customStart, setCustomStart] = useState(() =>
+    toDatetimeLocalValue(new Date(Date.now() - 24 * 60 * 60 * 1000)),
+  );
+  const [customEnd, setCustomEnd] = useState(() =>
+    toDatetimeLocalValue(new Date(Date.now() + 60_000)),
+  );
+  const [summaryLimit, setSummaryLimit] = useState<number>(100);
+  const [rangeValidationError, setRangeValidationError] = useState('');
 
   const [fetchedGroup, setFetchedGroup] = useState<GroupConversation | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -431,7 +482,7 @@ export function ConversationPanel({
       : activeGroupInfo?.name ?? conversation.name;
 
   const draftLength = [...draft].length;
-  const unreadCount = readState?.unread_text_count ?? 0;
+  const unreadCount = Math.max(openedUnreadCount, readState?.unread_text_count ?? 0);
   const canSummarize = unreadCount > 0;
   const connectionBusy = ['connecting', 'authenticating', 'syncing', 'reconnecting'].includes(
     connection.status,
@@ -502,9 +553,9 @@ export function ConversationPanel({
         // Handle inactive fallback below if stop throws.
       }
     }
-    stopMediaTracks(stream);
 
     if ((wasInactive || !stopCalled) && recordingActionRef.current === 'send') {
+      stopMediaTracks(stream);
       recorder.onstop?.(new Event('stop'));
     }
   }, [clearRecordingTimer, stopMediaTracks]);
@@ -536,6 +587,12 @@ export function ConversationPanel({
     setDraft('');
     setDraftError('');
     setSummaryDismissed(false);
+    setAiSummaryOpen(false);
+    setSummaryPreset('24h');
+    setCustomStart(toDatetimeLocalValue(new Date(Date.now() - 24 * 60 * 60 * 1000)));
+    setCustomEnd(toDatetimeLocalValue(new Date(Date.now() + 60_000)));
+    setSummaryLimit(100);
+    setRangeValidationError('');
     setFetchedGroup(null);
     setMembersOpen(false);
     setSearchOpen(false);
@@ -554,7 +611,11 @@ export function ConversationPanel({
     nearBottom.current = true;
     forceScroll.current = false;
     olderScroll.current = null;
-  }, [conversation.id]);
+
+    return () => {
+      clearRangeSummary();
+    };
+  }, [conversation.id, clearRangeSummary]);
 
   useEffect(() => {
     setSummaryDismissed(false);
@@ -789,7 +850,7 @@ export function ConversationPanel({
     };
 
     try {
-      recorder.start(200);
+      recorder.start();
     } catch {
       stopMediaTracks(stream);
       mediaRecorderRef.current = null;
@@ -948,6 +1009,42 @@ export function ConversationPanel({
     }
   }
 
+  function submitRangeSummary(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (rangeSummaryLoading) return;
+    setRangeValidationError('');
+
+    let range: SummaryRange;
+    if (summaryPreset === 'custom') {
+      if (!customStart || !customEnd) {
+        setRangeValidationError('Vui lòng chọn đầy đủ thời điểm bắt đầu và kết thúc.');
+        return;
+      }
+      const startDate = new Date(customStart);
+      const endDate = new Date(customEnd);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+        setRangeValidationError('Khoảng thời gian chưa hợp lệ.');
+        return;
+      }
+      if (startDate.getTime() >= endDate.getTime()) {
+        setRangeValidationError('Thời điểm bắt đầu phải nhỏ hơn thời điểm kết thúc.');
+        return;
+      }
+      range = {
+        start_at: startDate.toISOString(),
+        end_before: endDate.toISOString(),
+        limit: summaryLimit,
+      };
+    } else {
+      range = {
+        ...buildPresetRange(summaryPreset),
+        limit: summaryLimit,
+      };
+    }
+
+    void summarizeRange(range);
+  }
+
   return (
     <div className="conversation-panel" data-testid="conversation-panel">
       <header className="chat-heading">
@@ -983,14 +1080,27 @@ export function ConversationPanel({
           )}
           <button
             type="button"
-            className={`icon-button chat-tts-toggle ${ttsEnabled ? 'active' : ''}`}
+            className={`chat-ai-summary-toggle ${aiSummaryOpen ? 'active' : ''}`}
+            aria-label="Tóm tắt đoạn chat với AI"
+            aria-expanded={aiSummaryOpen}
+            data-testid="toggle-ai-summary"
+            title="Tóm tắt đoạn chat theo khoảng thời gian bằng AI"
+            onClick={() => setAiSummaryOpen(v => !v)}
+          >
+            <Icon name="sparkles" size={16} />
+            <span>Tóm tắt AI</span>
+          </button>
+          <button
+            type="button"
+            className={`chat-tts-toggle ${ttsEnabled ? 'active' : ''}`}
             aria-label="Đọc tin nhắn mới (TTS)"
             aria-pressed={ttsEnabled}
             data-testid="tts-toggle"
-            title={ttsEnabled ? 'Đang bật đọc tin nhắn mới' : 'Bật đọc tin nhắn mới'}
+            title={ttsEnabled ? 'Đang bật tự động đọc tin nhắn mới (nhấn để tắt)' : 'Bật tự động đọc tin nhắn mới bằng giọng nói (TTS)'}
             onClick={toggleTts}
           >
-            <Icon name={ttsEnabled ? 'volume' : 'volumeOff'} size={19} />
+            <Icon name="volume" size={16} />
+            <span>{ttsEnabled ? 'Đang tự đọc' : 'Tự đọc tin'}</span>
           </button>
           <button
             type="button"
@@ -1042,6 +1152,172 @@ export function ConversationPanel({
           </button>
         )}
       </div>
+
+      {aiSummaryOpen && (
+        <section
+          className="chat-ai-summary-panel"
+          role="region"
+          aria-label="Tóm tắt đoạn chat bằng AI"
+          data-testid="ai-summary-panel"
+        >
+          <div className="chat-ai-summary-inner">
+            <div className="chat-ai-summary-header">
+              <span className="chat-ai-summary-title">
+                <Icon name="sparkles" size={16} />
+                <span>Tóm tắt đoạn chat bằng AI</span>
+              </span>
+            </div>
+
+            <form className="chat-ai-summary-form" onSubmit={submitRangeSummary} noValidate>
+              <div className="ai-summary-presets" role="group" aria-label="Chọn khoảng thời gian tóm tắt">
+                {SUMMARY_PRESETS.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`ai-summary-preset ${summaryPreset === item.id ? 'active' : ''}`}
+                    aria-pressed={summaryPreset === item.id}
+                    disabled={rangeSummaryLoading}
+                    onClick={() => {
+                      if (item.id === 'custom' && summaryPreset !== 'custom') {
+                        setCustomStart(toDatetimeLocalValue(new Date(Date.now() - 24 * 60 * 60 * 1000)));
+                        setCustomEnd(toDatetimeLocalValue(new Date(Date.now() + 60_000)));
+                      }
+                      setSummaryPreset(item.id);
+                      setRangeValidationError('');
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {summaryPreset === 'custom' && (
+                <div className="ai-summary-custom-range">
+                  <div className="ai-summary-field">
+                    <label htmlFor={`ai-summary-start-${conversation.id}`}>Từ thời điểm</label>
+                    <input
+                      id={`ai-summary-start-${conversation.id}`}
+                      type="datetime-local"
+                      aria-label="Từ thời điểm"
+                      value={customStart}
+                      disabled={rangeSummaryLoading}
+                      onChange={event => {
+                        setCustomStart(event.target.value);
+                        if (rangeValidationError) setRangeValidationError('');
+                      }}
+                    />
+                  </div>
+                  <div className="ai-summary-field">
+                    <label htmlFor={`ai-summary-end-${conversation.id}`}>Đến thời điểm</label>
+                    <input
+                      id={`ai-summary-end-${conversation.id}`}
+                      type="datetime-local"
+                      aria-label="Đến thời điểm"
+                      value={customEnd}
+                      disabled={rangeSummaryLoading}
+                      onChange={event => {
+                        setCustomEnd(event.target.value);
+                        if (rangeValidationError) setRangeValidationError('');
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="ai-summary-controls">
+                <label className="ai-summary-limit">
+                  <span>Số tin tối đa</span>
+                  <select
+                    aria-label="Số tin nhắn tối đa"
+                    value={summaryLimit}
+                    disabled={rangeSummaryLoading}
+                    onChange={event => setSummaryLimit(Number(event.target.value))}
+                  >
+                    <option value={30}>30 tin nhắn</option>
+                    <option value={50}>50 tin nhắn</option>
+                    <option value={100}>100 tin nhắn</option>
+                  </select>
+                </label>
+
+                <div className="ai-summary-actions">
+                  <button
+                    type="submit"
+                    className="ai-summary-submit"
+                    data-testid="submit-ai-summary"
+                    disabled={rangeSummaryLoading}
+                  >
+                    <Icon name="sparkles" size={15} />
+                    <span>{rangeSummaryLoading ? 'Đang tóm tắt…' : 'Tóm tắt bằng AI'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-summary-close"
+                    onClick={() => setAiSummaryOpen(false)}
+                  >
+                    Đóng
+                  </button>
+                </div>
+              </div>
+
+              {rangeValidationError && (
+                <p className="field-error ai-summary-validation-error" role="alert">
+                  {rangeValidationError}
+                </p>
+              )}
+            </form>
+
+            {rangeSummaryLoading && (
+              <div className="ai-summary-status" role="status">
+                <span className="spinner" aria-hidden="true" />
+                <span>Đang tóm tắt đoạn chat bằng mô hình AI (Ollama)…</span>
+                <button
+                  type="button"
+                  className="text-button ai-summary-cancel"
+                  onClick={cancelRangeSummary}
+                >
+                  Hủy
+                </button>
+              </div>
+            )}
+
+            {rangeSummaryError && !rangeSummaryLoading && (
+              <div className="notice error-notice ai-summary-error" role="alert">
+                <Icon name="alert" size={18} />
+                <div>
+                  <span>{rangeSummaryError}</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => submitRangeSummary()}
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {rangeSummary && !rangeSummaryLoading && (
+              <div className="ai-summary-result" data-testid="ai-summary-result">
+                {rangeSummary.status === 'ready' && rangeSummary.summary ? (
+                  <>
+                    <p className="chat-summary-text">{rangeSummary.summary}</p>
+                    <p className="ai-summary-meta">
+                      Dựa trên {rangeSummary.source_count} tin nhắn văn bản.
+                      {rangeSummary.omitted_count > 0 && (
+                        <> ({rangeSummary.omitted_count} tin cũ hơn nằm ngoài giới hạn)</>
+                      )}
+                    </p>
+                  </>
+                ) : (
+                  <p className="chat-summary-empty">
+                    Không có tin nhắn văn bản nào trong khoảng thời gian đã chọn.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {searchOpen && (
         <section className="chat-search-panel" role="search" aria-label="Tìm kiếm tin nhắn">
