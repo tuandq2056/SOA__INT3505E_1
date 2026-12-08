@@ -8,6 +8,7 @@ class CredentialsSchema(BaseModel):
 
     username: str
     password: str
+    display_name: str | None = None
 
 
 class LoginRequestSchema(BaseModel):
@@ -36,8 +37,15 @@ class PublicUserV2Schema(BaseModel):
 
     id: str
     username: str
+    display_name: str
     auth_provider: Literal["local", "google"]
     created_at: str
+
+
+class UpdateProfileV2Schema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str
 
 
 class TokenResponseSchema(BaseModel):

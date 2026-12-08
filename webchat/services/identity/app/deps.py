@@ -26,6 +26,7 @@ from app.application.use_cases import (
     RefreshSessionUseCase,
     RegisterUserUseCase,
     RevokeTokensUseCase,
+    UpdateProfileUseCase,
 )
 from app.config import Settings
 from app.domain.models import DomainError, UserRecord
@@ -208,6 +209,12 @@ def get_internal_user_use_case(
     repo: Annotated[UserRepositoryPort, Depends(get_user_repository)],
 ) -> InternalGetUserUseCase:
     return InternalGetUserUseCase(repo=repo)
+
+
+def get_update_profile_use_case(
+    repo: Annotated[UserRepositoryPort, Depends(get_user_repository)],
+) -> UpdateProfileUseCase:
+    return UpdateProfileUseCase(repo=repo)
 
 
 def _extract_bearer_token(authorization: str | None) -> str:

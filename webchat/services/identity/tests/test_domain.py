@@ -82,3 +82,14 @@ def test_jwt_audience_and_expiry() -> None:
         )
     assert wrong_aud.value.status_code == 403
     assert wrong_aud.value.code == "SERVICE_FORBIDDEN"
+
+
+def test_validate_display_name_trims_and_rejects_invalid() -> None:
+    from app.domain.validation import validate_display_name
+
+    assert validate_display_name("  Hoàng Long  ") == "Hoàng Long"
+    for invalid in ["", "   ", "x" * 65, "bad\x00name"]:
+        with pytest.raises(DomainError) as exc:
+            validate_display_name(invalid)
+        assert exc.value.code == "VALIDATION_ERROR"
+        assert exc.value.status_code == 422

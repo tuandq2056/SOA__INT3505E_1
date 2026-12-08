@@ -26,6 +26,7 @@ from app.application.use_cases import (
     RefreshSessionUseCase,
     RegisterUserUseCase,
     RevokeTokensUseCase,
+    UpdateProfileUseCase,
 )
 from app.config import Settings
 from app.deps import (
@@ -42,6 +43,7 @@ from app.deps import (
     get_refresh_use_case,
     get_register_use_case,
     get_revoke_use_case,
+    get_update_profile_use_case,
     require_service_token,
 )
 from app.domain.models import DomainError, ErrorFieldDetail, UserRecord
@@ -56,6 +58,7 @@ from app.schemas import (
     RevokeRequestSchema,
     RevokeResponseSchema,
     TokenResponseSchema,
+    UpdateProfileV2Schema,
 )
 
 router = APIRouter()
@@ -153,7 +156,11 @@ async def register(
     body: CredentialsSchema,
     use_case: Annotated[RegisterUserUseCase, Depends(get_register_use_case)],
 ) -> PublicUserSchema:
-    user = await use_case.execute(username=body.username, password=body.password)
+    user = await use_case.execute(
+        username=body.username,
+        password=body.password,
+        display_name=body.display_name,
+    )
     return PublicUserSchema(id=user.id, username=user.username)
 
 
@@ -316,6 +323,18 @@ async def get_me(
     return PublicUserSchema(id=current_user.id, username=current_user.username)
 
 
+def _user_to_v2_response(user: UserRecord) -> PublicUserV2Schema:
+    provider = "google" if user.password_hash.startswith("!oauth") else "local"
+    created = (user.created_at or datetime.now(UTC)).astimezone(UTC)
+    return PublicUserV2Schema(
+        id=user.id,
+        username=user.username,
+        display_name=user.display_name or user.username,
+        auth_provider=provider,
+        created_at=created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
 @router.get(
     "/api/v2/users/me",
     status_code=status.HTTP_200_OK,
@@ -325,14 +344,25 @@ async def get_me(
 async def get_me_v2(
     current_user: Annotated[UserRecord, Depends(get_current_user)],
 ) -> PublicUserV2Schema:
-    provider = "google" if current_user.password_hash.startswith("!oauth") else "local"
-    created = (current_user.created_at or datetime.now(UTC)).astimezone(UTC)
-    return PublicUserV2Schema(
-        id=current_user.id,
-        username=current_user.username,
-        auth_provider=provider,
-        created_at=created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    return _user_to_v2_response(current_user)
+
+
+@router.patch(
+    "/api/v2/users/me",
+    status_code=status.HTTP_200_OK,
+    response_model=PublicUserV2Schema,
+    tags=["Identity"],
+)
+async def update_me_v2(
+    body: UpdateProfileV2Schema,
+    current_user: Annotated[UserRecord, Depends(get_current_user)],
+    use_case: Annotated[UpdateProfileUseCase, Depends(get_update_profile_use_case)],
+) -> PublicUserV2Schema:
+    updated = await use_case.execute(
+        user_id=current_user.id,
+        display_name=body.display_name,
     )
+    return _user_to_v2_response(updated)
 
 
 @router.get(

@@ -39,6 +39,7 @@ class OAuthIdentityRepositoryPort(Protocol):
         provider_user_id: str,
         email: str,
         username: str,
+        display_name: str | None = None,
     ) -> UserRecord: ...
 
 
@@ -75,11 +76,17 @@ class EventBrokerPort(Protocol):
 class UserRepositoryPort(Protocol):
     """Outbound port for user persistence operations."""
 
-    async def create_user(self, username: str, password_hash: str) -> UserRecord: ...
+    async def create_user(
+        self, username: str, password_hash: str, display_name: str | None = None
+    ) -> UserRecord: ...
 
     async def get_by_username(self, username: str) -> UserRecord | None: ...
 
     async def get_by_id(self, user_id: str) -> UserRecord | None: ...
+
+    async def update_display_name(
+        self, user_id: str, display_name: str
+    ) -> UserRecord | None: ...
 
 
 class RefreshTokenRepositoryPort(Protocol):

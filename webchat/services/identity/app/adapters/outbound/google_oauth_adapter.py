@@ -159,6 +159,8 @@ class HttpGoogleOAuthClient:
             sub = info.get("sub")
             email = info.get("email")
             email_verified = info.get("email_verified") is True
+            raw_name = info.get("name")
+            name = raw_name if isinstance(raw_name, str) and raw_name.strip() else None
             if (
                 not isinstance(sub, str)
                 or not sub
@@ -170,4 +172,4 @@ class HttpGoogleOAuthClient:
                     message="Tài khoản Google chưa xác minh email.",
                     status_code=401,
                 )
-            return GoogleUserInfo(sub=sub, email=email, email_verified=True)
+            return GoogleUserInfo(sub=sub, email=email, email_verified=True, name=name)

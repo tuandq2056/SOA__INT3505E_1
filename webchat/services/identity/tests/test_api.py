@@ -559,3 +559,152 @@ async def test_v1_deprecation_headers_v2_profile_and_operability_endpoints(
     assert "identity_users_total 1" in metrics_res.text
     assert "identity_outbox_pending " in metrics_res.text
     assert "identity_uptime_seconds " in metrics_res.text
+
+
+async def test_register_display_name_patch_v2_and_google_display_name(
+    client,
+) -> None:
+    reg1 = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "alpha_user",
+            "password": "password123",
+            "display_name": "  Nguyễn Tuấn  ",
+        },
+    )
+    assert reg1.status_code == 201
+    assert set(reg1.json().keys()) == {"id", "username"}
+
+    reg2 = await client.post(
+        "/api/v1/auth/register",
+        json={"username": "beta_user", "password": "password123"},
+    )
+    assert reg2.status_code == 201
+
+    bad_reg = await client.post(
+        "/api/v1/auth/register",
+        json={"username": "gamma_user", "password": "password123", "display_name": "   "},
+    )
+    assert bad_reg.status_code == 422
+
+    tok1 = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "alpha_user", "password": "password123"},
+        )
+    ).json()["access_token"]
+    tok2 = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "beta_user", "password": "password123"},
+        )
+    ).json()["access_token"]
+
+    me1 = await client.get("/api/v2/users/me", headers={"Authorization": f"Bearer {tok1}"})
+    assert me1.status_code == 200
+    assert me1.json()["display_name"] == "Nguyễn Tuấn"
+    assert me1.json()["id"] != reg2.json()["id"]
+
+    me2 = await client.get("/api/v2/users/me", headers={"Authorization": f"Bearer {tok2}"})
+    assert me2.status_code == 200
+    assert me2.json()["display_name"] == "beta_user"
+
+    # Two distinct users can share the same display_name while keeping unique ids & usernames.
+    patched = await client.patch(
+        "/api/v2/users/me",
+        headers={"Authorization": f"Bearer {tok2}"},
+        json={"display_name": "Nguyễn Tuấn"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["display_name"] == "Nguyễn Tuấn"
+    assert patched.json()["username"] == "beta_user"
+    assert patched.json()["id"] == reg2.json()["id"]
+
+    invalid_patch = await client.patch(
+        "/api/v2/users/me",
+        headers={"Authorization": f"Bearer {tok2}"},
+        json={"display_name": "x" * 65},
+    )
+    assert invalid_patch.status_code == 422
+
+    unauth_patch = await client.patch("/api/v2/users/me", json={"display_name": "Hacker"})
+    assert unauth_patch.status_code == 401
+
+
+async def test_google_oauth_preserves_duplicate_display_name_with_unique_tag(
+    tmp_path: Path,
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.adapters.outbound.postgres_repository import (
+        PostgresOAuthFlowRepository,
+        PostgresOAuthIdentityRepository,
+        PostgresRefreshTokenRepository,
+    )
+    from app.adapters.outbound.security_adapter import JwtTokenAdapter
+    from app.application.use_cases import GoogleOAuthUseCase
+    from app.config import Settings
+    from app.db import Base
+    from app.domain.models import GoogleUserInfo
+
+    db_path = tmp_path / "oauth_display.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
+        jwt_secret="oauth-test-secret",
+        service_jwt_secret="oauth-test-service",
+        google_oauth_enabled=True,
+        google_client_id="cid",
+        google_client_secret="csec",
+        google_redirect_uri="http://localhost/cb",
+    )
+
+    class StubGoogleClient:
+        def __init__(self, sub: str) -> None:
+            self._sub = sub
+
+        def build_authorize_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+            return f"https://accounts.google.com?state={state}"
+
+        async def exchange_code(
+            self, *, code: str, code_verifier: str, expected_nonce: str | None = None
+        ) -> GoogleUserInfo:
+            return GoogleUserInfo(
+                sub=self._sub,
+                email="tuan@example.com",
+                email_verified=True,
+                name="Nguyễn Tuấn",
+            )
+
+    from urllib.parse import parse_qs, urlparse
+
+    async with session_factory() as db:
+        sessions = []
+        for sub in ("google-sub-1", "google-sub-2"):
+            uc = GoogleOAuthUseCase(
+                enabled=True,
+                cookie_secret=settings.jwt_secret,
+                flow_repo=PostgresOAuthFlowRepository(db),
+                oauth_identity_repo=PostgresOAuthIdentityRepository(db),
+                google_client=StubGoogleClient(sub),
+                tokens=JwtTokenAdapter(settings),
+                refresh_repo=PostgresRefreshTokenRepository(db),
+            )
+            authorize_url, flow_cookie = await uc.start_flow()
+            state = parse_qs(urlparse(authorize_url).query)["state"][0]
+            sessions.append(
+                await uc.exchange_code(
+                    code="code-ok",
+                    state=state,
+                    cookie_value=flow_cookie,
+                )
+            )
+    assert sessions[0].user.id != sessions[1].user.id
+    assert sessions[0].user.username != sessions[1].user.username
+    assert sessions[0].user.display_name == "Nguyễn Tuấn"
+    assert sessions[1].user.display_name == "Nguyễn Tuấn"
+    await engine.dispose()
+

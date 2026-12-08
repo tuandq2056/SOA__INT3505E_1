@@ -42,24 +42,43 @@ def _to_refresh_record(row: RefreshTokenModel) -> RefreshTokenRecord:
     )
 
 
+def _to_user_record(row: UserModel) -> UserRecord:
+    return UserRecord(
+        id=row.id,
+        username=row.username,
+        password_hash=row.password_hash,
+        display_name=row.display_name or row.username,
+        created_at=_utc(row.created_at),
+    )
+
+
 class PostgresUserRepository:
     """Outbound persistence adapter backed by SQLAlchemy async sessions (identity-db)."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def create_user(self, username: str, password_hash: str) -> UserRecord:
+    async def create_user(
+        self,
+        username: str,
+        password_hash: str,
+        display_name: str | None = None,
+    ) -> UserRecord:
         user_id = str(uuid.uuid4())
+        resolved_display_name = display_name or username
         user = UserModel(
             id=user_id,
             username=username,
+            display_name=resolved_display_name,
             password_hash=password_hash,
         )
         outbox = IdentityOutboxModel(
             id=str(uuid.uuid4()),
             event_type="identity.user.created",
             aggregate_id=user_id,
-            payload_json=json.dumps({"id": user_id, "username": username}),
+            payload_json=json.dumps(
+                {"id": user_id, "username": username, "display_name": resolved_display_name}
+            ),
         )
         self._session.add(user)
         self._session.add(outbox)
@@ -72,12 +91,7 @@ class PostgresUserRepository:
                 message="Username đã được sử dụng.",
                 status_code=409,
             ) from exc
-        return UserRecord(
-            id=user.id,
-            username=user.username,
-            password_hash=user.password_hash,
-            created_at=_utc(user.created_at),
-        )
+        return _to_user_record(user)
 
     async def get_by_username(self, username: str) -> UserRecord | None:
         if "\x00" in username:
@@ -85,14 +99,7 @@ class PostgresUserRepository:
         stmt = select(UserModel).where(UserModel.username == username.lower())
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
-        if row is None:
-            return None
-        return UserRecord(
-            id=row.id,
-            username=row.username,
-            password_hash=row.password_hash,
-            created_at=_utc(row.created_at),
-        )
+        return _to_user_record(row) if row is not None else None
 
     async def get_by_id(self, user_id: str) -> UserRecord | None:
         if "\x00" in user_id:
@@ -100,14 +107,21 @@ class PostgresUserRepository:
         stmt = select(UserModel).where(UserModel.id == user_id)
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
+        return _to_user_record(row) if row is not None else None
+
+    async def update_display_name(
+        self, user_id: str, display_name: str
+    ) -> UserRecord | None:
+        if "\x00" in user_id:
+            return None
+        stmt = select(UserModel).where(UserModel.id == user_id)
+        result = await self._session.execute(stmt)
+        row = result.scalar_one_or_none()
         if row is None:
             return None
-        return UserRecord(
-            id=row.id,
-            username=row.username,
-            password_hash=row.password_hash,
-            created_at=_utc(row.created_at),
-        )
+        row.display_name = display_name
+        await self._session.commit()
+        return _to_user_record(row)
 
 
 class PostgresRefreshTokenRepository:
@@ -345,14 +359,7 @@ class PostgresOAuthIdentityRepository:
             )
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
-        if row is None:
-            return None
-        return UserRecord(
-            id=row.id,
-            username=row.username,
-            password_hash=row.password_hash,
-            created_at=_utc(row.created_at),
-        )
+        return _to_user_record(row) if row is not None else None
 
     async def create_user_with_oauth(
         self,
@@ -360,11 +367,14 @@ class PostgresOAuthIdentityRepository:
         provider_user_id: str,
         email: str,
         username: str,
+        display_name: str | None = None,
     ) -> UserRecord:
         user_id = str(uuid.uuid4())
+        resolved_display_name = display_name or username
         user = UserModel(
             id=user_id,
             username=username,
+            display_name=resolved_display_name,
             password_hash="!oauth_only",
         )
         link = OAuthIdentityModel(
@@ -378,15 +388,23 @@ class PostgresOAuthIdentityRepository:
             id=str(uuid.uuid4()),
             event_type="identity.user.created",
             aggregate_id=user_id,
-            payload_json=json.dumps({"id": user_id, "username": username}),
+            payload_json=json.dumps(
+                {"id": user_id, "username": username, "display_name": resolved_display_name}
+            ),
         )
         self._session.add(user)
         self._session.add(link)
         self._session.add(outbox)
-        await self._session.commit()
-        return UserRecord(
-            id=user.id,
-            username=user.username,
-            password_hash=user.password_hash,
-            created_at=_utc(user.created_at),
-        )
+        try:
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            existing = await self.get_user_by_provider(provider, provider_user_id)
+            if existing is not None:
+                return existing
+            raise DomainError(
+                code="USERNAME_TAKEN",
+                message="Username đã được sử dụng.",
+                status_code=409,
+            ) from exc
+        return _to_user_record(user)
