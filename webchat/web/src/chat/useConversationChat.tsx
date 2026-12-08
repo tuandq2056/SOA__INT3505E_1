@@ -33,6 +33,8 @@ export interface ConversationData {
   markingRead: boolean;
   visitId: string | null;
   openedUnreadCount: number;
+  unreadBoundarySeq: number | null;
+  unreadSnapshotSeq: number | null;
   summary: UnreadSummary | null;
   summaryLoading: boolean;
   summaryError: string;
@@ -45,13 +47,34 @@ const initialData: ConversationData = {
   messages: [], initialized: false, historyLoading: true, historyError: '', hasMore: false, paging: false,
   uploading: false, uploadError: '', ttsEnabled: false,
   readState: null, readSnapshotSeq: 0, readLoading: true, readError: '', markingRead: false,
-  visitId: null, openedUnreadCount: 0,
+  visitId: null, openedUnreadCount: 0, unreadBoundarySeq: null, unreadSnapshotSeq: null,
   summary: null, summaryLoading: false, summaryError: '',
   rangeSummary: null, rangeSummaryLoading: false, rangeSummaryError: '',
 };
 
 const initialConnection: ConnectionState = { status: 'connecting', conversationId: null, latestSeq: 0 };
 type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary' | 'rangeSummary' | 'upload';
+
+function inferUnreadBoundarySeq(
+  messages: readonly Message[],
+  unreadTextCount: number,
+  latestSeq: number,
+  userId: string,
+): number | null {
+  if (unreadTextCount <= 0 || !userId || messages.length === 0) return null;
+  const eligible = [...messages]
+    .filter(
+      message =>
+        message.seq <= latestSeq &&
+        message.sender.id !== userId &&
+        message.content.type === 'text',
+    )
+    .sort((a, b) => b.seq - a.seq);
+  if (eligible.length === 0) return null;
+  const slice = eligible.slice(0, unreadTextCount);
+  const earliestUnread = slice[slice.length - 1];
+  return Math.max(0, earliestUnread.seq - 1);
+}
 
 function createVisitId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -141,12 +164,20 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         return { ...previous, readLoading: false, readError: '' };
       }
       const extra = previous.messages.filter(message => message.content.type === 'text' && message.seq > result.latest_seq && message.seq > result.last_read_seq && message.sender.id !== user?.id).length;
+      const nextUnreadCount = result.unread_text_count + extra;
+      const nextBoundarySeq =
+        nextUnreadCount > 0
+          ? (previous.unreadBoundarySeq ?? result.last_read_seq)
+          : previous.openedUnreadCount > 0
+            ? previous.unreadBoundarySeq
+            : null;
       return {
         ...previous, readLoading: false, readError: '', readSnapshotSeq: result.latest_seq,
+        unreadBoundarySeq: nextBoundarySeq,
         readState: {
           ...result,
           latest_seq: Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
-          unread_text_count: result.unread_text_count + extra,
+          unread_text_count: nextUnreadCount,
         },
       };
     });
@@ -180,11 +211,29 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const result = await api.openConversationReadState(accessToken, id, visitId, controller.signal);
       if (!controller.signal.aborted && generation.current === version) {
-        update(id, previous => ({
-          ...previous,
-          visitId: previous.visitId ?? visitId,
-          openedUnreadCount: result.opened_unread_count,
-        }));
+        update(id, previous => {
+          const openedCount = result.opened_unread_count;
+          let boundarySeq: number | null = null;
+          let snapshotSeq: number | null = null;
+          if (openedCount > 0) {
+            snapshotSeq = result.latest_seq;
+            boundarySeq =
+              previous.unreadBoundarySeq ??
+              (previous.readState && previous.readState.last_read_seq < result.latest_seq
+                ? previous.readState.last_read_seq
+                : inferUnreadBoundarySeq(previous.messages, openedCount, result.latest_seq, user?.id ?? ''));
+          } else if (previous.readState && previous.readState.unread_text_count > 0) {
+            boundarySeq = previous.unreadBoundarySeq ?? previous.readState.last_read_seq;
+            snapshotSeq = previous.unreadSnapshotSeq;
+          }
+          return {
+            ...previous,
+            visitId: previous.visitId ?? visitId,
+            openedUnreadCount: openedCount,
+            unreadBoundarySeq: boundarySeq,
+            unreadSnapshotSeq: snapshotSeq,
+          };
+        });
         updateReadState(id, {
           last_read_seq: result.last_read_seq,
           latest_seq: result.latest_seq,
@@ -213,14 +262,31 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       playback.current?.markKnownMessages(loadedIds);
       const currentUserId = user?.id ?? '';
       const ttsEnabled = currentUserId ? getTtsPreference(currentUserId, id) : false;
-      update(id, previous => ({
-        ...previous,
-        ...mergeConversationMessages(previous, page.items, currentUserId),
-        initialized: true,
-        historyLoading: false,
-        hasMore: page.has_more,
-        ttsEnabled,
-      }));
+      update(id, previous => {
+        const merged = mergeConversationMessages(previous, page.items, currentUserId);
+        let nextBoundarySeq = previous.unreadBoundarySeq;
+        if (nextBoundarySeq === null) {
+          if (previous.openedUnreadCount > 0) {
+            nextBoundarySeq = inferUnreadBoundarySeq(
+              merged.messages,
+              previous.openedUnreadCount,
+              previous.unreadSnapshotSeq ?? merged.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER,
+              currentUserId,
+            );
+          } else if (merged.readState && merged.readState.unread_text_count > 0) {
+            nextBoundarySeq = merged.readState.last_read_seq;
+          }
+        }
+        return {
+          ...previous,
+          ...merged,
+          unreadBoundarySeq: nextBoundarySeq,
+          initialized: true,
+          historyLoading: false,
+          hasMore: page.has_more,
+          ttsEnabled,
+        };
+      });
       const maxSeq = Math.max(0, ...dataRef.current[id].messages.map(message => message.seq));
       engine.current?.subscribe(id, maxSeq, { active: activeId.current === id });
     } catch (cause) {
@@ -269,10 +335,15 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
                   previous.readState &&
                   merged.readState.unread_text_count > previous.readState.unread_text_count,
                 );
+              const hasUnreadNow = Boolean(merged.readState && merged.readState.unread_text_count > 0);
+              const nextBoundarySeq =
+                previous.unreadBoundarySeq ??
+                (hasUnreadNow ? (merged.readState?.last_read_seq ?? null) : null);
               return {
                 ...previous,
                 ...merged,
-                ...(unreadGrew ? { visitId: null, openedUnreadCount: 0 } : {}),
+                unreadBoundarySeq: nextBoundarySeq,
+                ...(unreadGrew ? { visitId: null, openedUnreadCount: 0, unreadSnapshotSeq: null } : {}),
               };
             });
           }
@@ -445,13 +516,31 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const toggleTts = useCallback((id: string) => {
     if (!user) return;
-    const previous = dataRef.current[id]?.ttsEnabled ?? getTtsPreference(user.id, id);
+    const record = dataRef.current[id];
+    const previous = record?.ttsEnabled ?? getTtsPreference(user.id, id);
     const next = !previous;
     saveTtsPreference(user.id, id, next);
-    update(id, record => ({ ...record, ttsEnabled: next }));
+    update(id, item => ({ ...item, ttsEnabled: next }));
     if (activeId.current === id) {
       playback.current?.setActiveConversation(id, next);
-      if (!next) playback.current?.stopAll();
+      if (!next) {
+        playback.current?.stopAll();
+      } else if (record) {
+        const liveUnreadCount = record.readState?.unread_text_count ?? 0;
+        if (record.openedUnreadCount > 0 || liveUnreadCount > 0) {
+          const snapshotMax = record.unreadSnapshotSeq ?? record.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER;
+          const boundarySeq =
+            record.unreadBoundarySeq ??
+            (liveUnreadCount > 0 && record.readState ? record.readState.last_read_seq : null) ??
+            inferUnreadBoundarySeq(record.messages, record.openedUnreadCount, snapshotMax, user.id);
+          if (boundarySeq !== null) {
+            const unreadPeerMessages = record.messages
+              .filter(message => message.seq > boundarySeq && message.sender.id !== user.id)
+              .sort((a, b) => a.seq - b.seq);
+            playback.current?.enqueueUnreadMessages(unreadPeerMessages);
+          }
+        }
+      }
     }
   }, [update, user]);
 
