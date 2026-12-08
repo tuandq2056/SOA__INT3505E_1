@@ -1,12 +1,12 @@
 # Đối chiếu frontend với hợp đồng API
 
-Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, tạo nhóm và xem thành viên, chat text/tệp/ghi âm thoại, tìm kiếm tin nhắn tiếng Việt có dấu, đọc tin nhắn mới (TTS), mốc đọc và tóm tắt tin chưa đọc. Ứng dụng hoạt động thuần ở chế độ **live** (không còn chế độ Prism/mock transport), kết nối trực tiếp Gateway/backend qua REST và WebSocket theo OpenAPI/AsyncAPI.
+Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, tạo nhóm và xem thành viên, chat text/tệp/ghi âm thoại, tìm kiếm tin nhắn tiếng Việt có dấu, đọc tin nhắn mới (TTS), mốc đọc theo phiên mở (`read-state/open`), tóm tắt tin chưa đọc và tóm tắt đoạn chat với mô hình AI (Ollama). Ứng dụng hoạt động thuần ở chế độ **live** (không còn chế độ Prism/mock transport), kết nối trực tiếp Gateway/backend qua REST và WebSocket theo OpenAPI/AsyncAPI.
 
 Nguồn đối chiếu: [OpenAPI](../webchat/contracts/openapi.yaml), [AsyncAPI](../webchat/contracts/asyncapi.yaml), [API client](../webchat/web/src/lib/api.ts), [AuthProvider](../webchat/web/src/auth/AuthProvider.tsx), [ttsQueue.ts](../webchat/web/src/chat/ttsQueue.ts) và các màn hình trong [components](../webchat/web/src/components/).
 
 ## REST công khai
 
-Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 operation công khai cốt lõi; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Frontend có luồng sử dụng **21/23** operation công khai trong bảng đối chiếu dưới đây.
+Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 25 operation công khai cốt lõi; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Frontend có luồng sử dụng **23/25** operation công khai trong bảng đối chiếu dưới đây.
 
 | Method và đường dẫn | Operation | Frontend |
 | --- | --- | --- |
@@ -30,9 +30,11 @@ Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 opera
 | `GET /conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | Tải nội dung bằng Bearer token để tải tệp xuống trình duyệt hoặc tạo `blob:` URL phát trong `<audio>` và hàng đợi phát tự động ([AttachmentMessage.tsx](../webchat/web/src/components/AttachmentMessage.tsx)). |
 | `GET /conversations/{conversation_id}/messages` | `listMessages` | Đọc lịch sử, hiển thị tăng dần theo `seq`, tải tin cũ bằng `before_seq` và đồng bộ phần thiếu bằng `after_seq`/`through_seq`. |
 | `GET /conversations/{conversation_id}/messages/search` | `searchMessages` | Tìm kiếm tin nhắn văn bản tiếng Việt trong cuộc trò chuyện (1–200 ký tự, giữ nguyên dấu tiếng Việt, không phân biệt hoa/thường), hỗ trợ phân trang `before_seq` và nhảy tới tin nhắn đã tải. |
-| `GET /conversations/{conversation_id}/read-state` | `getReadState` | Mốc đọc của bản thân và số tin văn bản chưa đọc. |
-| `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Nút đánh dấu chủ động, chặn vượt phần đã tải và snapshot server; không tự đánh dấu khi mở hội thoại. |
-| `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | POST không body, hiển thị ready/empty, nguồn/phạm vi/snapshot, lỗi và thử lại; không thay đổi mốc đọc. |
+| `POST /conversations/{conversation_id}/read-state/open` | `openConversationReadState` | Ghi nhận `opened_unread_count` theo `visit_id` (UUID) khi mở cuộc trò chuyện và cập nhật mốc đọc mới nhất. |
+| `GET /conversations/{conversation_id}/read-state` | `getReadState` | Mốc đọc của bản thân và số tin văn bản chưa đọc cho các hội thoại nền. |
+| `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Tự động cập nhật mốc đọc khi có tin nhắn văn bản mới đến lúc đang mở phòng. |
+| `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | Tóm tắt tin chưa đọc theo `visit_id` đã ghi nhận lúc mở phòng hoặc tin mới phát sinh; giữ nguyên mốc đọc. |
+| `POST /conversations/{conversation_id}/summary` | `createConversationSummary` | Bảng **Tóm tắt AI** theo khoảng thời gian (`start_at`, `end_before`, `limit`), hỗ trợ mốc chọn nhanh, tùy chỉnh ngày/giờ và hủy yêu cầu đang chạy. |
 
 Client gửi `Authorization: Bearer <access_token>` cho request có xác thực (không gửi header `Prefer` hay tham số mock). Token và thời điểm hết hạn nằm trong `sessionStorage`; hồ sơ hiện tại được lấy lại từ `/users/me`. Lỗi hiển thị theo `error.code`; phản hồi `401` của request có xác thực xóa phiên, kể cả khi body trống. Client giữ `error.related_id` cho trường hợp lời mời ngược chiều đã tồn tại.
 

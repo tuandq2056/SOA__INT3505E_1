@@ -286,7 +286,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
   });
 
   test('3-person group chat, Vietnamese diacritic search, file & voice-recorder audio attachments, and TTS with room-switch stop (Week 15)', async ({ browser, request }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const gateway = process.env.WEBCHAT_LIVE_GATEWAY_URL!.trim().replace(/\/+$/, '');
     const suffix = `${Date.now().toString().slice(-5)}_${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`;
     const userA = `w15_a_${suffix}`;
@@ -406,7 +406,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-          void ctx.resume().catch(() => {});
+          await ctx.resume().catch(() => {});
         }
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -608,7 +608,8 @@ test.describe('Full Live UI E2E (No Mock)', () => {
 
       await convPanelA.getByTestId('voice-record-button').click();
       await expect(convPanelA.getByTestId('voice-recording-bar')).toBeVisible({ timeout: 5_000 });
-      await pageA.waitForTimeout(800);
+      await expect(convPanelA.getByTestId('voice-recording-bar')).toContainText('0:01', { timeout: 5_000 });
+      await pageA.waitForTimeout(300);
       await convPanelA.getByTestId('send-recording-button').click();
       await expect(convPanelA.getByTestId('voice-recording-bar')).toBeHidden({ timeout: 5_000 });
       await expect(convPanelA.getByTestId('audio-attachment')).toBeVisible({ timeout: 15_000 });
@@ -678,6 +679,13 @@ test.describe('Full Live UI E2E (No Mock)', () => {
         () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
       );
       expect(afterReopenTts.spoken).toHaveLength(1);
+
+      // 6. AI Conversation Summary with real Ollama model (POST /api/v1/conversations/{id}/summary)
+      await convPanelA.getByTestId('toggle-ai-summary').click();
+      await expect(convPanelA.getByTestId('ai-summary-panel')).toBeVisible();
+      await convPanelA.getByTestId('submit-ai-summary').click();
+      await expect(convPanelA.getByTestId('ai-summary-result')).toBeVisible({ timeout: 150_000 });
+      await expect(convPanelA.getByTestId('ai-summary-result')).toContainText('tin nhắn văn bản');
     } finally {
       await ctxA.close();
       await ctxB.close();

@@ -14,6 +14,8 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
   let closed = 0;
   const frames: Array<Record<string, unknown>> = [];
   const readUpdates: number[] = [];
+  const openVisits = new Map<string, { lastReadSeq: number; snapshotSeq: number; unread: Message[] }>();
+  const summaryRequests: Array<{ start_at: string; end_before: string; limit?: number }> = [];
   const queuedSubscribePushes: Message[] = [];
   const message = (seq: number, text: string, sender = long, clientId = randomUUID()): Message => ({
     id: randomUUID(), conversation_id: conversationId, seq, sender,
@@ -62,6 +64,30 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     return route.fulfill({ json: { items: eligible.slice(0, limit), has_more: eligible.length > limit } });
   });
   let firstRead = true;
+  await page.route('**/read-state/open', async route => {
+    expect(route.request().headers().prefer).toBeUndefined();
+    expect(route.request().method()).toBe('POST');
+    const visitId = route.request().postDataJSON()?.visit_id as string;
+    expect(typeof visitId).toBe('string');
+    const snapshot = historyRace && firstRead ? 12 : latest;
+    firstRead = false;
+    let captured = openVisits.get(visitId);
+    if (!captured) {
+      const eligibleUnread = unread().filter(item => item.seq <= snapshot);
+      captured = { lastReadSeq: lastRead, snapshotSeq: snapshot, unread: eligibleUnread };
+      openVisits.set(visitId, captured);
+      lastRead = Math.max(lastRead, snapshot);
+    }
+    await route.fulfill({
+      json: {
+        last_read_seq: lastRead,
+        latest_seq: latest,
+        unread_text_count: unread().length,
+        opened_unread_count: captured.unread.length,
+      },
+    });
+    resolveRead();
+  });
   await page.route('**/read-state', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
     if (route.request().method() === 'PUT') {
@@ -77,13 +103,37 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
   });
   await page.route('**/unread-summary', route => {
     expect(route.request().headers().prefer).toBeUndefined();
-    expect(route.request().postData()).toBeNull();
-    const sources = unread();
+    const rawBody = route.request().postData();
+    const body = rawBody ? (JSON.parse(rawBody) as { visit_id?: string }) : null;
+    const visit = body?.visit_id ? openVisits.get(body.visit_id) : undefined;
+    const sources = visit ? visit.unread : unread();
+    const snapshotSeq = visit ? visit.snapshotSeq : latest;
+    const lastReadSeq = visit ? visit.lastReadSeq : lastRead;
     return route.fulfill({ json: {
       status: sources.length ? 'ready' : 'empty', summary: sources.length ? 'lam: Tin chưa đọc và tin vừa nhận.' : null,
-      source_count: sources.length, omitted_count: 0, last_read_seq: lastRead, snapshot_seq: latest,
+      source_count: sources.length, omitted_count: 0, last_read_seq: lastReadSeq, snapshot_seq: snapshotSeq,
       source_from_seq: sources[0]?.seq ?? null, source_to_seq: sources.at(-1)?.seq ?? null,
     } });
+  });
+  await page.route('**/summary', route => {
+    expect(route.request().headers().prefer).toBeUndefined();
+    expect(route.request().method()).toBe('POST');
+    const body = route.request().postDataJSON() as { start_at: string; end_before: string; limit?: number };
+    summaryRequests.push(body);
+    const startMs = Date.parse(body.start_at);
+    const endMs = Date.parse(body.end_before);
+    const matching = messages.filter(item => {
+      const ts = Date.parse(item.created_at);
+      return item.content.type === 'text' && ts >= startMs && ts < endMs;
+    });
+    return route.fulfill({
+      json: {
+        status: matching.length ? 'ready' : 'empty',
+        summary: matching.length ? `Tóm tắt AI: ${matching.length} tin nhắn trong khoảng thời gian đã chọn.` : null,
+        source_count: matching.length,
+        omitted_count: 0,
+      },
+    });
   });
   await page.routeWebSocket('**/ws/v1/chat', route => {
     socket = route;
@@ -123,7 +173,7 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     });
   });
   return {
-    frames, readUpdates,
+    frames, readUpdates, openVisits, summaryRequests,
     socketCount: () => socketCount,
     closed: () => closed,
     receive(text: string) {
@@ -181,6 +231,14 @@ test('native WebSocket authenticates, deduplicates ACK/push and keeps summary se
   await summaryBtn.click();
   await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toContainText('lam');
   expect(server.readUpdates).toEqual([]);
+
+  await expect(page.getByTestId('tts-toggle')).toContainText('Tự đọc tin');
+  await page.getByTestId('toggle-ai-summary').click();
+  await expect(page.getByTestId('ai-summary-panel')).toBeVisible();
+  await page.getByTestId('submit-ai-summary').click();
+  await expect(page.getByTestId('ai-summary-result')).toContainText('Tóm tắt AI: 5 tin nhắn');
+  expect(server.summaryRequests).toHaveLength(1);
+
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
   await expect.poll(server.closed).toBeGreaterThan(0);
 });
@@ -201,11 +259,14 @@ test('connection loss reauthenticates and replays the same client message id aft
   expect(server.frames.filter(frame => frame.type === 'session.authenticate')).toHaveLength(2);
 });
 
-test('history newer than an earlier read snapshot updates unread and auto-advances read-state to the loaded sequence', async ({ page }) => {
+test('history newer than an earlier read snapshot captures opened_unread_count and preserves visit summary', async ({ page }) => {
   const server = await backendHarness(page, false, true);
   await openLiveChat(page, 5);
-  await expect.poll(() => server.readUpdates, { timeout: 5_000 }).toEqual([14]);
-  await expect(page.getByRole('button', { name: 'Tóm tắt tin chưa đọc', exact: true })).toHaveCount(0);
+  await expect.poll(() => [...server.openVisits.values()].map(visit => visit.unread.length), { timeout: 5_000 }).toEqual([1]);
+  const summaryBtn = page.getByRole('button', { name: 'Tóm tắt tin chưa đọc', exact: true });
+  await expect(summaryBtn).toContainText('Tóm tắt (1)');
+  await summaryBtn.click();
+  await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toContainText('lam');
 });
 
 test('a rejected subscription keeps the draft and never creates an indefinitely sending message', async ({ page }) => {
