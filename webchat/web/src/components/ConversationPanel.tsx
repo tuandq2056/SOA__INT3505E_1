@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react';
+import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { api, errorMessage, isAbortError } from '../lib/api';
 import type {
@@ -13,6 +13,7 @@ import type {
 import type { ConnectionState } from '../chat/realtime';
 import { useConversationChat } from '../chat/useConversationChat';
 import { AttachmentMessage } from './AttachmentMessage';
+import { AddGroupMembersDialog } from './AddGroupMembersDialog';
 import { Icon } from './Icon';
 import '../chat.css';
 
@@ -125,12 +126,14 @@ function GroupMembersDialog({
   conversation,
   currentUser,
   onGroupLoaded,
+  onOpenAddMembers,
   onClose,
 }: {
   accessToken: string;
   conversation: GroupConversation;
   currentUser: PublicUser;
   onGroupLoaded: (group: GroupConversation) => void;
+  onOpenAddMembers: () => void;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -350,6 +353,18 @@ function GroupMembersDialog({
       <div className="group-members-actions">
         <button
           type="button"
+          className="primary-button"
+          data-testid="members-dialog-add-friends"
+          onClick={() => {
+            onClose();
+            onOpenAddMembers();
+          }}
+        >
+          <Icon name="userPlus" size={16} />
+          <span>Thêm bạn vào nhóm</span>
+        </button>
+        <button
+          type="button"
           className="secondary-button"
           aria-label="Đóng danh sách thành viên"
           onClick={onClose}
@@ -365,10 +380,12 @@ export function ConversationPanel({
   conversation,
   user,
   onBack,
+  onConversationUpdated,
 }: {
   conversation: Conversation;
   user: PublicUser;
   onBack: () => void;
+  onConversationUpdated?: (conversation: Conversation) => void;
 }) {
   const { accessToken } = useAuth();
   const {
@@ -395,6 +412,7 @@ export function ConversationPanel({
     readLoading,
     readError,
     openedUnreadCount,
+    unreadBoundarySeq,
     summary,
     summaryLoading,
     summaryError,
@@ -424,6 +442,7 @@ export function ConversationPanel({
 
   const [fetchedGroup, setFetchedGroup] = useState<GroupConversation | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -484,6 +503,35 @@ export function ConversationPanel({
   const draftLength = [...draft].length;
   const unreadCount = Math.max(openedUnreadCount, readState?.unread_text_count ?? 0);
   const canSummarize = unreadCount > 0;
+  const effectiveUnreadBoundary =
+    unreadBoundarySeq ??
+    (readState && readState.unread_text_count > 0 ? readState.last_read_seq : null);
+  const unreadStartIndex =
+    canSummarize && effectiveUnreadBoundary !== null
+      ? messages.findIndex(
+          message => message.seq > effectiveUnreadBoundary && message.sender.id !== user.id,
+        )
+      : -1;
+
+  function triggerUnreadSummary() {
+    setSummaryDismissed(false);
+    summarizeUnread();
+  }
+
+  function handleUnreadRowClick(event: MouseEvent<HTMLDivElement>) {
+    if (!canSummarize || summary || summaryLoading || readLoading) return;
+    const selection = window.getSelection?.()?.toString();
+    if (selection) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'button, a, audio, video, input, [data-testid="file-attachment"], [data-testid="audio-attachment"]',
+      )
+    ) {
+      return;
+    }
+    triggerUnreadSummary();
+  }
   const connectionBusy = ['connecting', 'authenticating', 'syncing', 'reconnecting'].includes(
     connection.status,
   );
@@ -595,6 +643,7 @@ export function ConversationPanel({
     setRangeValidationError('');
     setFetchedGroup(null);
     setMembersOpen(false);
+    setAddMembersOpen(false);
     setSearchOpen(false);
     setSearchQuery('');
     setSearchSubmittedQuery('');
@@ -1072,7 +1121,7 @@ export function ConversationPanel({
               className="chat-summary-button"
               aria-label="Tóm tắt tin chưa đọc"
               disabled={readLoading || summaryLoading}
-              onClick={summarizeUnread}
+              onClick={triggerUnreadSummary}
             >
               <Icon name="sparkles" size={16} />
               <span>{summaryLoading ? 'Đang tóm tắt…' : `Tóm tắt (${unreadCount})`}</span>
@@ -1096,7 +1145,11 @@ export function ConversationPanel({
             aria-label="Đọc tin nhắn mới (TTS)"
             aria-pressed={ttsEnabled}
             data-testid="tts-toggle"
-            title={ttsEnabled ? 'Đang bật tự động đọc tin nhắn mới (nhấn để tắt)' : 'Bật tự động đọc tin nhắn mới bằng giọng nói (TTS)'}
+            title={
+              ttsEnabled
+                ? 'Đang bật tự động đọc tin nhắn từ đối phương (nhấn để tắt)'
+                : 'Bật tự động đọc tin chưa đọc & tin mới từ đối phương (không tự đọc tin của bạn)'
+            }
             onClick={toggleTts}
           >
             <Icon name="volume" size={16} />
@@ -1114,16 +1167,28 @@ export function ConversationPanel({
             <Icon name="search" size={19} />
           </button>
           {conversation.type === 'group' && (
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Xem thành viên nhóm"
-              data-testid="open-group-members"
-              title="Xem thành viên nhóm"
-              onClick={() => setMembersOpen(true)}
-            >
-              <Icon name="users" size={19} />
-            </button>
+            <>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Thêm bạn vào nhóm"
+                data-testid="open-add-group-members"
+                title="Thêm bạn bè vào nhóm"
+                onClick={() => setAddMembersOpen(true)}
+              >
+                <Icon name="userPlus" size={19} />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Xem thành viên nhóm"
+                data-testid="open-group-members"
+                title="Xem thành viên nhóm"
+                onClick={() => setMembersOpen(true)}
+              >
+                <Icon name="users" size={19} />
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1461,7 +1526,7 @@ export function ConversationPanel({
           </div>
         )}
         {summaryError && (
-          <ChatError message={summaryError} retry={summarizeUnread} retryLabel="Thử tóm tắt lại" />
+          <ChatError message={summaryError} retry={triggerUnreadSummary} retryLabel="Thử tóm tắt lại" />
         )}
         {summary && !summaryDismissed && (
           <section ref={summaryCard} className="chat-summary" aria-label="Tóm tắt tin chưa đọc">
@@ -1528,6 +1593,8 @@ export function ConversationPanel({
           {!historyLoading &&
             messages.map((message, index) => {
               const own = message.sender.id === user.id;
+              const isUnreadSection = unreadStartIndex !== -1 && index >= unreadStartIndex && !own;
+              const canClickUnreadRow = isUnreadSection && !summary && !summaryLoading && !readLoading;
               const isLatestMessage = index === messages.length - 1 && pending.length === 0;
               const date = new Date(message.created_at);
               const validDate = !Number.isNaN(date.getTime());
@@ -1542,6 +1609,25 @@ export function ConversationPanel({
 
               return (
                 <div key={message.id} role="listitem">
+                  {index === unreadStartIndex && (
+                    <div className="unread-divider-wrap">
+                      <button
+                        type="button"
+                        className="unread-divider"
+                        data-testid="unread-divider"
+                        aria-label={`Tóm tắt ${unreadCount} tin nhắn chưa đọc`}
+                        disabled={readLoading || summaryLoading}
+                        onClick={triggerUnreadSummary}
+                      >
+                        <Icon name="sparkles" size={14} />
+                        <span>
+                          {summaryLoading
+                            ? 'Đang tóm tắt tin chưa đọc…'
+                            : `Đoạn chưa đọc (${unreadCount} tin) · Nhấn để tóm tắt`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                   {validDate && date.toDateString() !== previousDate && (
                     <div className="date-divider">
                       <span>{day}</span>
@@ -1549,11 +1635,16 @@ export function ConversationPanel({
                   )}
                   <div
                     className={`message-row ${own ? 'message-own' : 'message-received'} ${
+                      isUnreadSection ? 'message-unread' : ''
+                    } ${canClickUnreadRow ? 'message-unread-clickable' : ''} ${
                       highlightedMessageId === message.id ? 'message-highlighted' : ''
                     }`}
                     data-testid="message"
                     data-message-id={message.id}
                     data-own={String(own)}
+                    data-unread={isUnreadSection ? 'true' : undefined}
+                    title={canClickUnreadRow ? 'Nhấn vào đoạn chưa đọc để tóm tắt bằng AI' : undefined}
+                    onClick={canClickUnreadRow ? handleUnreadRowClick : undefined}
                     aria-label={`Tin nhắn của ${own ? 'bạn' : message.sender.username}`}
                   >
                     {!own && <PersonAvatar name={message.sender.username} />}
@@ -1603,7 +1694,7 @@ export function ConversationPanel({
           {pending.map(message => {
             const pendingText =
               message.content?.type === 'audio'
-                ? `Bản ghi âm: ${message.text}`
+                ? 'Tin nhắn thoại'
                 : message.content?.type === 'file'
                   ? `Tệp đính kèm: ${message.text}`
                   : message.text;
@@ -1795,8 +1886,24 @@ export function ConversationPanel({
           accessToken={accessToken ?? ''}
           conversation={activeGroupInfo}
           currentUser={user}
-          onGroupLoaded={group => setFetchedGroup(group)}
+          onGroupLoaded={group => {
+            setFetchedGroup(group);
+            onConversationUpdated?.(group);
+          }}
+          onOpenAddMembers={() => setAddMembersOpen(true)}
           onClose={() => setMembersOpen(false)}
+        />
+      )}
+      {addMembersOpen && activeGroupInfo && (
+        <AddGroupMembersDialog
+          accessToken={accessToken ?? ''}
+          conversation={activeGroupInfo}
+          currentUser={user}
+          onAdded={group => {
+            setFetchedGroup(group);
+            onConversationUpdated?.(group);
+          }}
+          onClose={() => setAddMembersOpen(false)}
         />
       )}
     </div>

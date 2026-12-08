@@ -400,6 +400,20 @@ export const api = {
     })
   },
 
+  addGroupMembers(
+    accessToken: string,
+    conversationId: string,
+    memberIds: string[],
+    signal?: AbortSignal,
+  ): Promise<GroupConversation> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/members`, {
+      method: 'POST',
+      body: { member_ids: memberIds },
+      accessToken,
+      signal,
+    })
+  },
+
   listConversations(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<Conversation>> {
     return request(`/conversations${queryString(query)}`, { accessToken, signal })
   },

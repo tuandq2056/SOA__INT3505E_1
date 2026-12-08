@@ -270,4 +270,33 @@ describe('Social API contract', () => {
     expect(options.headers).toEqual({ Accept: 'application/json', Authorization: 'Bearer token' })
     expect(options.headers.Prefer).toBeUndefined()
   })
+
+  it('adds friends to an existing group conversation with Bearer auth and member_ids body', async () => {
+    const updatedGroup: GroupConversation = {
+      id: 'group /1',
+      type: 'group',
+      name: 'Nhóm Đồ Án',
+      created_by: long,
+      member_count: 4,
+      created_at: '2026-12-08T00:00:00Z',
+    }
+    const fetch = vi.fn().mockResolvedValue(jsonResponse(updatedGroup))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+
+    await expect(
+      api.addGroupMembers('token', 'group /1', [minh.id], controller.signal),
+    ).resolves.toEqual(updatedGroup)
+
+    const [url, options] = fetch.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/api/v1/conversations/group%20%2F1/members')
+    expect(options.method).toBe('POST')
+    expect(JSON.parse(options.body)).toEqual({ member_ids: [minh.id] })
+    expect(options.signal).toBe(controller.signal)
+    expect(options.headers).toEqual({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer token',
+    })
+  })
 })
