@@ -577,4 +577,47 @@ describe('LivePlaybackController', () => {
     expect(capturedSignal?.aborted).toBe(true)
     expect(synthesis2.speak).not.toHaveBeenCalled()
   })
+
+  it('replays unread peer messages via enqueueUnreadMessages while skipping own messages', async () => {
+    const synthesis = new FakeSpeechSynthesis([{ lang: 'vi-VN' }])
+    const audioBlob = new Blob(['voice'], { type: 'audio/webm' })
+    const audioEl = new FakeAudio('blob:unread-audio')
+    const downloadAudio = vi.fn().mockResolvedValue(audioBlob)
+
+    const controller = new LivePlaybackController({
+      currentUserId,
+      downloadAudio,
+      speechSynthesis: synthesis,
+      createUtterance: text => new FakeUtterance(text),
+      createAudio: () => audioEl,
+      createObjectUrl: () => 'blob:unread-audio',
+      revokeObjectUrl: vi.fn(),
+    })
+
+    const ownUnread = { ...textMessage('msg-own', 'Tin của bản thân'), sender: { id: currentUserId, username: 'me' } }
+    const peerUnread1 = textMessage('msg-u1', 'Tin chưa đọc 1')
+    const peerUnreadAudio = audioMessage('msg-u2', 'att-u2')
+    const peerUnread2 = textMessage('msg-u3', 'Tin chưa đọc 2')
+
+    controller.markKnownMessages([ownUnread.id, peerUnread1.id, peerUnreadAudio.id, peerUnread2.id])
+    controller.setActiveConversation(conversationA, true)
+
+    const queued = controller.enqueueUnreadMessages([ownUnread, peerUnread1, peerUnreadAudio, peerUnread2, peerUnread1])
+    expect(queued).toBe(3)
+    await flushMicrotasks()
+
+    expect(synthesis.speak).toHaveBeenCalledTimes(1)
+    expect(synthesis.spoken[0].text).toBe('Tin chưa đọc 1')
+    synthesis.spoken[0].onend?.()
+    await flushMicrotasks()
+
+    expect(downloadAudio).toHaveBeenCalledTimes(1)
+    expect(audioEl.play).toHaveBeenCalledTimes(1)
+    audioEl.emit('ended')
+    await flushMicrotasks()
+
+    expect(synthesis.speak).toHaveBeenCalledTimes(2)
+    expect(synthesis.spoken[1].text).toBe('Tin chưa đọc 2')
+    expect(synthesis.spoken.map(u => u.text)).not.toContain('Tin của bản thân')
+  })
 })

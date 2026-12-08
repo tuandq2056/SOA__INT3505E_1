@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { FriendsPanel } from './FriendsPanel';
 import { ConversationPanel } from './ConversationPanel';
 import { CreateGroupDialog } from './CreateGroupDialog';
+import { countUnreadMessages } from '../chat/messageState';
 import { ChatRuntimeProvider, useChatRuntime } from '../chat/useConversationChat';
 
 function conversationName(conversation: Conversation) {
@@ -251,7 +252,7 @@ function ChatWorkspace() {
   if (!user) return null;
   const totalUnreadMessages = conversations.reduce((sum, conversation) => {
     if (workspaceView === 'messages' && selectedId === conversation.id) return sum;
-    return sum + (runtime.conversations[conversation.id]?.readState?.unread_text_count ?? 0);
+    return sum + countUnreadMessages(runtime.conversations[conversation.id], user.id);
   }, 0);
   const lastActivity = (conversation: Conversation) =>
     Date.parse(runtime.conversations[conversation.id]?.messages.at(-1)?.created_at ?? conversation.created_at) || 0;
@@ -297,7 +298,7 @@ function ChatWorkspace() {
           const convData = runtime.conversations[conversation.id];
           const lastMessage = convData?.messages.at(-1);
           const isCurrentlyViewing = workspaceView === 'messages' && selectedId === conversation.id;
-          const unreadCount = isCurrentlyViewing ? 0 : (convData?.readState?.unread_text_count ?? 0);
+          const unreadCount = isCurrentlyViewing ? 0 : countUnreadMessages(convData, user.id);
           const previewText = lastMessage
             ? (lastMessage.sender.id === user.id ? 'Bạn: ' : conversation.type === 'group' ? `${lastMessage.sender.username}: ` : '')
               + (lastMessage.content.type === 'text'
@@ -342,7 +343,7 @@ function ChatWorkspace() {
           onIncomingCountChange={handleIncomingCountChange}
           onConversationReady={registerConversation}
         />
-      </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
+      </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} onConversationUpdated={registerConversation} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
     </section>
     {profileOpen && <ProfileDialog user={user} onClose={() => setProfileOpen(false)} onLogout={logout} />}
     {createGroupOpen && accessToken && (

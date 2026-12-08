@@ -64,6 +64,7 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     return route.fulfill({ json: { items: eligible.slice(0, limit), has_more: eligible.length > limit } });
   });
   let firstRead = true;
+  let peerLastRead = 10;
   await page.route('**/read-state/open', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
     expect(route.request().method()).toBe('POST');
@@ -87,6 +88,10 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
       },
     });
     resolveRead();
+  });
+  await page.route('**/read-state/receipt', async route => {
+    expect(route.request().method()).toBe('GET');
+    await route.fulfill({ json: { peer_last_read_seq: peerLastRead } });
   });
   await page.route('**/read-state', async route => {
     expect(route.request().headers().prefer).toBeUndefined();
@@ -182,6 +187,29 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
     },
+    receiveAudio() {
+      const incoming: Message = {
+        id: randomUUID(),
+        conversation_id: conversationId,
+        seq: ++latest,
+        sender: lam,
+        created_at: new Date().toISOString(),
+        client_message_id: randomUUID(),
+        content: {
+          type: 'audio',
+          attachment: {
+            id: randomUUID(),
+            kind: 'audio',
+            file_name: 'voice-note.webm',
+            media_type: 'audio/webm',
+            byte_size: 2048,
+            duration_ms: 1500,
+          },
+        },
+      };
+      messages.push(incoming);
+      socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
+    },
     storeIncoming(text: string) {
       const incoming = message(++latest, text, lam);
       messages.push(incoming);
@@ -192,6 +220,17 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
     },
     async closeServerSocket(code = 1012, reason = 'forced disconnect') {
       await socket?.close({ code, reason });
+    },
+    markPeerRead(seq: number) {
+      peerLastRead = Math.max(peerLastRead, seq);
+      socket!.send(
+        JSON.stringify({
+          type: 'read_state.updated',
+          conversation_id: conversationId,
+          reader_id: lam.id,
+          last_read_seq: peerLastRead,
+        }),
+      );
     },
   };
 }
@@ -213,6 +252,13 @@ async function openLiveChat(page: Page, expectedMessages = 3) {
 }
 
 test('native WebSocket authenticates, deduplicates ACK/push and keeps summary separate from read', async ({ page }) => {
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
   const server = await backendHarness(page);
   await openLiveChat(page);
   expect(server.frames[0].type).toBe('session.authenticate');
@@ -286,6 +332,13 @@ test('a rejected subscription keeps the draft and never creates an indefinitely 
 });
 
 test('forced WebSocket disconnect while peer sends 5 consecutive messages backfills, merges buffered push frames and avoids duplicates', async ({ page }) => {
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
   const server = await backendHarness(page);
   await openLiveChat(page);
 
@@ -313,4 +366,170 @@ test('forced WebSocket disconnect while peer sends 5 consecutive messages backfi
     'Tin bù 5',
   ]);
   expect(server.socketCount()).toBeGreaterThanOrEqual(2);
+});
+
+test('clicking unread section summarizes unread messages and enabling auto-read replays unread peer messages without speaking own messages', async ({ page }) => {
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken = spoken;
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text = '') { this.text = text; }
+    }
+    (window as unknown as { SpeechSynthesisUtterance: typeof FakeUtterance }).SpeechSynthesisUtterance = FakeUtterance;
+    const synth = {
+      paused: false,
+      getVoices: () => [{ lang: 'vi-VN', name: 'VI', default: true, localService: true, voiceURI: 'vi-VN' }],
+      resume: () => {},
+      cancel: () => {},
+      speak: (u: FakeUtterance) => {
+        spoken.push(u.text);
+        window.setTimeout(() => u.onend?.(), 20);
+      },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => synth });
+  });
+
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  const unreadDivider = page.getByTestId('unread-divider');
+  await expect(unreadDivider).toBeVisible();
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
+  await expect(unreadDivider).toContainText('Đoạn chưa đọc (1 tin)');
+  await unreadDivider.click();
+
+  await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toContainText('lam');
+  expect(server.readUpdates).toEqual([]);
+
+  await page.getByTestId('tts-toggle').click();
+  await expect(page.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc']);
+
+  const input = page.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+  await input.fill('Tin mới của bản thân');
+  await input.press('Enter');
+  await expect(page.getByTestId('message')).toHaveCount(4);
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(unreadDivider).toBeHidden();
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
+    'Tin chưa đọc',
+  ]);
+});
+
+test('transitions receipt from Đã nhận to Đã đọc on peer read and auto-plays unread messages when reopening a TTS-enabled room', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      'webchat.tts.v1',
+      JSON.stringify({ 'a1000000-0000-4000-8000-000000000001:c1000000-0000-4000-8000-000000000001': true }),
+    );
+    const spoken: string[] = [];
+    (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken = spoken;
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text = '') { this.text = text; }
+    }
+    (window as unknown as { SpeechSynthesisUtterance: typeof FakeUtterance }).SpeechSynthesisUtterance = FakeUtterance;
+    const synth = {
+      paused: false,
+      getVoices: () => [{ lang: 'vi-VN', name: 'VI', default: true, localService: true, voiceURI: 'vi-VN' }],
+      resume: () => {},
+      cancel: () => {},
+      speak: (u: FakeUtterance) => {
+        spoken.push(u.text);
+        window.setTimeout(() => u.onend?.(), 20);
+      },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => synth });
+  });
+
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  // Reopening room with TTS already enabled auto-plays unread peer message without clicking tts-toggle.
+  await expect(page.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc']);
+
+  // Sending a new own message shows Đã nhận until peer reads it, then transitions to Đã đọc.
+  const input = page.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+  await input.fill('Tin mới kiểm tra đã đọc');
+  await input.press('Enter');
+  await expect(page.getByTestId('message')).toHaveCount(4);
+  await expect(page.getByTestId('message-receipt')).toContainText('Đã nhận');
+
+  server.markPeerRead(13);
+  await expect(page.getByTestId('message-receipt')).toContainText('Đã đọc');
+
+  // Leaving right after a live message is spoken (before 600ms markRead) and returning must not replay it twice.
+  server.receive('Tin live phát một lần');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc', 'Tin live phát một lần']);
+
+  await page.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+  await page.getByRole('button', { name: 'Tin nhắn', exact: true }).click();
+  await page.locator('.conversation-item', { hasText: 'lam' }).click();
+  await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible();
+  await expect.poll(() => server.openVisits.size).toBe(2);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
+    'Tin chưa đọc',
+    'Tin live phát một lần',
+  ]);
+
+  server.receiveAudio();
+  await expect(page.getByTestId('audio-attachment')).toBeVisible();
+  await expect(page.getByTestId('unread-divider')).toContainText('Đoạn chưa đọc (1 tin)');
+  await expect.poll(() => server.readUpdates).toContain(15);
+});
+
+test('clears unread highlight border when dismissing summary or leaving and reopening conversation', async ({ page }) => {
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
+  await expect(page.getByTestId('unread-divider')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+  await page.getByRole('button', { name: 'Tin nhắn', exact: true }).click();
+  await page.locator('.conversation-item', { hasText: 'lam' }).click();
+  await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible();
+  await expect.poll(() => server.openVisits.size).toBe(2);
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(page.getByTestId('unread-divider')).toBeHidden();
+
+  server.receive('Tin mới lần 2');
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
+  await page.getByTestId('unread-divider').click();
+  await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Đóng bản tóm tắt', exact: true }).click();
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(page.getByTestId('unread-divider')).toBeHidden();
 });

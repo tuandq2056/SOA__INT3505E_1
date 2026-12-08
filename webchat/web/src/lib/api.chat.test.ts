@@ -471,4 +471,23 @@ describe('chat REST contract', () => {
       status: 503,
     })
   })
+
+  it('fetches peer read receipt sequence from GET /read-state/receipt with Bearer auth', async () => {
+    const fetch = respondWith({ peer_last_read_seq: 42 })
+    const controller = new AbortController()
+    await expect(
+      api.getPeerReadReceipt('opaque-token', 'conv /1', controller.signal),
+    ).resolves.toEqual({ peer_last_read_seq: 42 })
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${apiBaseUrl}/api/v1/conversations/conv%20%2F1/read-state/receipt`,
+      {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer opaque-token',
+        },
+      },
+    )
+  })
 })

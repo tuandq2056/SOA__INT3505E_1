@@ -9,6 +9,7 @@ from .domain import (
     FriendRequestCreate,
     FriendRequestDecision,
     GroupCreate,
+    GroupMembersAdd,
     SocialError,
     User,
     conversation_not_found,
@@ -399,3 +400,50 @@ async def list_conversation_members(
         next_cursor = encode_cursor([last_row["username"], last_row["id"]])
 
     return {"items": items, "next_cursor": next_cursor}
+
+
+@public.post("/conversations/{conversation_id}/members")
+async def add_group_members(
+    request: Request,
+    conversation_id: UUID,
+    body: GroupMembersAdd,
+    caller: User = Depends(current_user),
+):
+    store = request.app.state.store
+    member_ids = body.member_ids
+
+    if len(member_ids) < 1 or len(member_ids) > 49:
+        raise SocialError("INVALID_MEMBERS", 422, "Cần chọn từ 1 đến 49 bạn bè để thêm vào nhóm.")
+
+    checked_ids: list[UUID] = []
+    for member_id in member_ids:
+        if member_id in checked_ids:
+            raise SocialError("INVALID_MEMBERS", 422, "Danh sách thành viên bị trùng.")
+        checked_ids.append(member_id)
+
+    if caller.id in checked_ids:
+        raise SocialError("INVALID_MEMBERS", 422, "Bạn đã là thành viên của nhóm.")
+
+    async with store.pool.acquire() as db:
+        async with db.transaction():
+            locked = await store.lock_group_for_member_add(db, conversation_id, caller.id)
+            if locked is None:
+                raise conversation_not_found()
+
+            conversation_type, existing_ids = locked
+            if conversation_type != "group":
+                raise SocialError("VALIDATION_ERROR", 422, "Chỉ có thể thêm bạn vào cuộc trò chuyện nhóm.")
+
+            new_ids = [member_id for member_id in checked_ids if member_id not in existing_ids]
+            if len(existing_ids) + len(new_ids) > 50:
+                raise SocialError("INVALID_MEMBERS", 422, "Nhóm tối đa 50 thành viên.")
+
+            friend_count = await store.lock_friends_among(db, caller.id, checked_ids)
+            if friend_count != len(checked_ids):
+                raise SocialError("FRIENDSHIP_REQUIRED", 403, "Chỉ được thêm bạn bè vào nhóm.")
+
+            if new_ids:
+                await store.add_group_members(db, conversation_id, new_ids)
+
+            row = await store.get_conversation(db, conversation_id, caller.id)
+            return conversation_to_json(row)

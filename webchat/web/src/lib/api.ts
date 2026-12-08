@@ -101,6 +101,10 @@ export interface OpenReadState extends ReadState {
   opened_unread_count: number
 }
 
+export interface PeerReadReceipt {
+  peer_last_read_seq: number
+}
+
 export interface SummaryRange {
   start_at: string
   end_before: string
@@ -400,6 +404,20 @@ export const api = {
     })
   },
 
+  addGroupMembers(
+    accessToken: string,
+    conversationId: string,
+    memberIds: string[],
+    signal?: AbortSignal,
+  ): Promise<GroupConversation> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/members`, {
+      method: 'POST',
+      body: { member_ids: memberIds },
+      accessToken,
+      signal,
+    })
+  },
+
   listConversations(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<Conversation>> {
     return request(`/conversations${queryString(query)}`, { accessToken, signal })
   },
@@ -501,6 +519,10 @@ export const api = {
 
   getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {
     return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, { accessToken, signal })
+  },
+
+  getPeerReadReceipt(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<PeerReadReceipt> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state/receipt`, { accessToken, signal })
   },
 
   putReadState(accessToken: string, conversationId: string, throughSeq: number, signal?: AbortSignal): Promise<ReadState> {

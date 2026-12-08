@@ -47,6 +47,12 @@ export interface BackfillOptions {
   signal: AbortSignal
 }
 
+export interface ReadStateUpdateEvent {
+  conversationId: string
+  readerId: string
+  lastReadSeq: number
+}
+
 export interface ChatConnectionOptions {
   accessToken: string
   userId: string
@@ -56,6 +62,7 @@ export interface ChatConnectionOptions {
   onMessages?: (messages: Message[]) => void
   onLiveMessage?: (message: Message) => void
   onBackfill?: (messages: Message[]) => void
+  onReadUpdate?: (event: ReadStateUpdateEvent) => void
   onState: (state: ConnectionState) => void
   onPending: (pending: PendingMessage[]) => void
   onError: (error: RealtimeError) => void
@@ -502,6 +509,21 @@ export class ChatConnection {
           this.options.onLiveMessage?.(frame.message)
         }
       }
+      return
+    }
+    if (frame.type === 'read_state.updated') {
+      if (
+        typeof frame.conversation_id !== 'string' ||
+        typeof frame.reader_id !== 'string' ||
+        !sequence(frame.last_read_seq)
+      ) {
+        return this.invalidFrame()
+      }
+      this.options.onReadUpdate?.({
+        conversationId: frame.conversation_id,
+        readerId: frame.reader_id,
+        lastReadSeq: frame.last_read_seq,
+      })
       return
     }
     this.invalidFrame()

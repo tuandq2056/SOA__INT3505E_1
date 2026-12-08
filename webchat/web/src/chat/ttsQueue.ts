@@ -192,29 +192,61 @@ export class LivePlaybackController {
   }
 
   enqueueMessage(message: Message): boolean {
-    if (!this.enabled || !this.activeConversationId) return false
-    if (message.conversation_id !== this.activeConversationId) return false
-    if (message.sender.id === this.currentUserId) return false
+    if (!this.canAutoPlay(message)) return false
     if (this.processedMessageIds.has(message.id)) return false
+    const task = this.toPlaybackTask(message)
+    if (!task) return false
+    this.processedMessageIds.add(message.id)
+    this.queue.push(task)
+    void this.drain()
+    return true
+  }
 
+  /**
+   * Enqueues unread peer messages in chronological order when auto-read is enabled.
+   * Messages authored by the current user are strictly excluded.
+   */
+  enqueueUnreadMessages(messages: Iterable<Message>): number {
+    if (!this.enabled || !this.activeConversationId) return 0
+    let queued = 0
+    for (const message of messages) {
+      if (!this.canAutoPlay(message)) continue
+      if (this.queue.some(item => item.messageId === message.id)) continue
+      const task = this.toPlaybackTask(message)
+      if (!task) continue
+      this.processedMessageIds.add(message.id)
+      this.queue.push(task)
+      queued += 1
+    }
+    if (queued > 0) {
+      void this.drain()
+    }
+    return queued
+  }
+
+  private canAutoPlay(message: Message): boolean {
+    return (
+      this.enabled &&
+      Boolean(this.activeConversationId) &&
+      message.conversation_id === this.activeConversationId &&
+      message.sender.id !== this.currentUserId
+    )
+  }
+
+  private toPlaybackTask(message: Message): PlaybackTask | null {
     if (message.content.type === 'text') {
-      if (!message.content.text.trim()) return false
-      this.processedMessageIds.add(message.id)
-      this.queue.push({ kind: 'text', text: message.content.text, messageId: message.id })
-    } else if (message.content.type === 'audio') {
-      this.processedMessageIds.add(message.id)
-      this.queue.push({
+      if (!message.content.text.trim()) return null
+      return { kind: 'text', text: message.content.text, messageId: message.id }
+    }
+    if (message.content.type === 'audio') {
+      return {
         kind: 'audio',
         conversationId: message.conversation_id,
         attachmentId: message.content.attachment.id,
         messageId: message.id,
-      })
-    } else {
-      return false
+      }
     }
-
-    void this.drain()
-    return true
+    return null
   }
 
   registerManualAudio(audio: ManualAudioLike): () => void {

@@ -312,6 +312,32 @@ class Postgres:
         )
         return conversation_id
 
+    async def lock_group_for_member_add(self, db, conversation_id, caller_id):
+        row = await db.fetchrow(
+            "SELECT type FROM social.conversations WHERE id = $1 FOR UPDATE",
+            conversation_id,
+        )
+        if row is None:
+            return None
+        member_rows = await db.fetch(
+            "SELECT user_id FROM social.conversation_members WHERE conversation_id = $1 FOR UPDATE",
+            conversation_id,
+        )
+        existing_ids = {item["user_id"] for item in member_rows}
+        if caller_id not in existing_ids:
+            return None
+        return row["type"], existing_ids
+
+    async def add_group_members(self, db, conversation_id, member_ids):
+        await db.executemany(
+            """
+            INSERT INTO social.conversation_members (conversation_id, user_id)
+            VALUES ($1, $2)
+            ON CONFLICT DO NOTHING
+            """,
+            [(conversation_id, member_id) for member_id in member_ids],
+        )
+
     async def delete_expired_keys(self, db, user_id):
         await db.execute(
             """

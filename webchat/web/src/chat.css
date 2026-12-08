@@ -277,6 +277,63 @@
   line-height: 1.8;
 }
 
+.unread-divider-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 14px 0 12px;
+}
+
+.unread-divider-wrap::before,
+.unread-divider-wrap::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #c4dbf2);
+}
+
+.unread-divider-wrap::after {
+  background: linear-gradient(90deg, #c4dbf2, transparent);
+}
+
+.unread-divider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px;
+  padding: 5px 14px;
+  border: 1px solid #b8d6f4;
+  border-radius: 999px;
+  background: #edf5ff;
+  color: var(--blue-dark);
+  font-size: .78rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, transform .12s;
+}
+
+.unread-divider:hover:not(:disabled) {
+  border-color: #8cc0f0;
+  background: #dcecfd;
+}
+
+.unread-divider:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
+.message-row.message-unread .message-bubble {
+  border-left: 3px solid #59a2e6;
+}
+
+.message-row.message-unread-clickable .message-bubble {
+  cursor: pointer;
+}
+
+.message-row.message-unread-clickable .message-bubble:hover {
+  background: #f3f9ff;
+}
+
 .message-receipt {
   display: flex;
   align-items: center;
@@ -296,6 +353,11 @@
 .message-receipt-received {
   justify-content: flex-start;
   padding-left: 42px;
+}
+
+.message-receipt-read {
+  color: var(--blue);
+  font-weight: 550;
 }
 
 .chat-pending-list {
@@ -975,6 +1037,47 @@
   gap: 10px;
 }
 
+.file-preview-link {
+  display: block;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f0f5fa;
+}
+
+.file-image-preview {
+  display: block;
+  max-width: min(320px, 100%);
+  max-height: 260px;
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.file-video-preview {
+  display: block;
+  max-width: min(340px, 100%);
+  max-height: 260px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: #101c28;
+}
+
+.file-audio-preview {
+  width: 100%;
+  max-width: 320px;
+  height: 36px;
+  margin-bottom: 8px;
+}
+
+.file-type-badge {
+  font-size: .6875rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  color: var(--blue-dark);
+}
+
 .file-attachment-icon {
   width: 38px;
   height: 38px;
@@ -1264,7 +1367,19 @@
 .group-members-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 16px;
+}
+
+.group-members-actions .primary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-friend-option.is-existing-member {
+  opacity: .6;
+  cursor: default;
 }
 
 .group-members-actions .secondary-button {
