@@ -78,6 +78,32 @@ def open_direct_chat(person_a, person_b):
     return response.json()["id"]
 
 
+def create_group(creator, name, members, idempotency_key=None):
+    member_ids = []
+    for member in members:
+        member_ids.append(member.id)
+
+    if idempotency_key is None:
+        idempotency_key = str(uuid.uuid4())
+
+    headers = {
+        "Authorization": creator.headers["Authorization"],
+        "Idempotency-Key": idempotency_key,
+    }
+    body = {"name": name, "member_ids": member_ids}
+    return httpx.post(API + "/conversations/groups", json=body, headers=headers)
+
+
+def create_group_id(creator, name, members):
+    response = create_group(creator, name, members)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def get_conversations(person, params):
+    return httpx.get(API + "/conversations", params=params, headers=person.headers)
+
+
 def run_at_same_time(task_a, task_b):
     results = [None, None]
 

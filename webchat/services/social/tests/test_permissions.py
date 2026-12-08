@@ -2,7 +2,15 @@ import uuid
 
 import httpx
 
-from tests.helpers import API, check_error, get_permissions, make_friends, new_person, open_direct_chat
+from tests.helpers import (
+    API,
+    check_error,
+    create_group_id,
+    get_permissions,
+    make_friends,
+    new_person,
+    open_direct_chat,
+)
 
 
 def test_friends_can_read_and_send():
@@ -42,3 +50,33 @@ def test_after_unfriend_can_read_but_not_send_until_friends_again():
 
     make_friends(lam, long)
     assert get_permissions(chat_id, lam).json() == {"can_read": True, "can_send": True}
+
+
+def test_group_members_can_read_and_send():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
+
+    for person in [long, lam, nam]:
+        response = get_permissions(group_id, person)
+        assert response.status_code == 200
+        assert response.json() == {"can_read": True, "can_send": True}
+
+    response = httpx.delete(API + "/friends/" + lam.id, headers=long.headers)
+    assert response.status_code == 204
+    assert get_permissions(group_id, lam).json() == {"can_read": True, "can_send": True}
+
+
+def test_outsider_of_group_gets_404():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    stranger = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    group_id = create_group_id(long, "Nhóm", [lam, nam])
+
+    check_error(get_permissions(group_id, stranger), 404, "CONVERSATION_NOT_FOUND")

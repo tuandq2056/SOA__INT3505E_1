@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS social.conversation_members (
     PRIMARY KEY (conversation_id, user_id)
 );
 
+-- Tìm nhanh các hội thoại của một người (#14); khóa chính chỉ giúp tìm theo conversation_id.
+CREATE INDEX IF NOT EXISTS conversation_members_by_user ON social.conversation_members (user_id);
+
 -- Tạo nhóm với cùng Idempotency-Key trong 24 giờ thì trả lại kết quả đã lưu (#13).
 CREATE TABLE IF NOT EXISTS social.idempotency_keys (
     user_id      uuid NOT NULL,

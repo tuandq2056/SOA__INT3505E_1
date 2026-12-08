@@ -104,6 +104,22 @@ fi
 
 if [ "${RUN_UI_E2E:-0}" = "1" ] && [ -f "web/package.json" ]; then
   echo ">>> Running Playwright full-live UI E2E flow (no mock)"
+  if command -v docker >/dev/null 2>&1 && [ -f docker-compose.yml ]; then
+    ollama_id=$("${COMPOSE[@]}" ps -q ollama 2>/dev/null || true)
+    if [ -n "$ollama_id" ]; then
+      for i in $(seq 1 150); do
+        if docker exec "$ollama_id" sh -c 'ollama show "${OLLAMA_MODEL:-qwen3:4b-instruct}" >/dev/null 2>&1'; then
+          echo "[OK] ollama model ready ($i/150)"
+          break
+        fi
+        if [ "$i" = "150" ]; then
+          echo "ERROR: ollama model timed out before Playwright live E2E" >&2
+          exit 1
+        fi
+        sleep 2
+      done
+    fi
+  fi
   if [ ! -d "web/node_modules" ]; then
     npm --prefix web ci --no-audit --no-fund
   fi

@@ -160,6 +160,9 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-webchat_minio}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-webchat_minio_secret}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-eastasia}
+      AZURE_SPEECH_VOICE: ${AZURE_SPEECH_VOICE:-vi-VN-HoaiMyNeural}
     depends_on:
       chat-db:
         condition: service_healthy

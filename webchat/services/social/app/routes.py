@@ -14,11 +14,11 @@ from .domain import (
     conversation_not_found,
     decode_cursor,
     encode_cursor,
+    group_request_hash,
     invalid_cursor,
-    todo,
     unavailable,
 )
-from .postgres import friend_request_to_json
+from .postgres import conversation_to_json, friend_request_to_json
 from .security import chat_service, current_user
 
 public = APIRouter(prefix="/api/v1", tags=["Social"])
@@ -232,7 +232,8 @@ async def put_direct_conversation(
                 conversation_id = await store.create_direct_conversation(db, caller.id, friend_id)
                 created = True
 
-    conversation = await store.get_direct_conversation(conversation_id, caller.id)
+    row = await store.get_conversation(store.pool, conversation_id, caller.id)
+    conversation = conversation_to_json(row)
     if created:
         return JSONResponse(conversation, status_code=201)
     return conversation
@@ -245,7 +246,66 @@ async def create_group_conversation(
     idempotency_key: UUID = Header(),
     caller: User = Depends(current_user),
 ):
-    raise todo("#13 SOC4")
+    store = request.app.state.store
+
+    name = body.name.strip()
+    if len(name) < 1 or len(name) > 80:
+        raise SocialError(
+            "VALIDATION_ERROR",
+            422,
+            "Tên nhóm phải có từ 1 đến 80 ký tự.",
+            fields=[{"field": "name", "reason": "Sau khi bỏ khoảng trắng hai đầu, tên phải có từ 1 đến 80 ký tự."}],
+        )
+
+    # PostgreSQL không lưu được ký tự NUL, phải chặn ở đây để trả 422 thay vì 503.
+    if "\x00" in name:
+        raise SocialError(
+            "VALIDATION_ERROR",
+            422,
+            "Tên nhóm có ký tự không hợp lệ.",
+            fields=[{"field": "name", "reason": "Tên không được chứa ký tự NUL."}],
+        )
+
+    member_ids = body.member_ids
+    if len(member_ids) < 2 or len(member_ids) > 49:
+        raise SocialError("INVALID_MEMBERS", 422, "Nhóm cần từ 2 đến 49 thành viên, không tính người tạo.")
+
+    checked_ids = []
+    for member_id in member_ids:
+        if member_id in checked_ids:
+            raise SocialError("INVALID_MEMBERS", 422, "Danh sách thành viên bị trùng.")
+        checked_ids.append(member_id)
+
+    if caller.id in member_ids:
+        raise SocialError("INVALID_MEMBERS", 422, "Người tạo tự vào nhóm, không cần thêm chính mình.")
+
+    request_hash = group_request_hash(name, member_ids)
+
+    async with store.pool.acquire() as db:
+        async with db.transaction():
+            # Key quá 24 giờ thì bỏ, nên gửi lại key cũ sẽ được coi như key mới.
+            await store.delete_expired_keys(db, caller.id)
+
+            # Giữ chỗ key trước; request cùng key gửi cùng lúc sẽ phải chờ ở đây.
+            is_new_key = await store.claim_idempotency_key(db, caller.id, idempotency_key, request_hash)
+            if not is_new_key:
+                saved = await store.get_idempotency_key(db, caller.id, idempotency_key)
+                if saved["request_hash"] != request_hash:
+                    raise SocialError("IDEMPOTENCY_CONFLICT", 409, "Key này đã dùng cho một yêu cầu tạo nhóm khác.")
+                return JSONResponse(saved["response"], status_code=200)
+
+            # Khóa các dòng bạn bè để không ai hủy kết bạn giữa chừng.
+            friend_count = await store.lock_friends_among(db, caller.id, member_ids)
+            # Danh sách đã không trùng, nên đếm đủ số bạn nghĩa là ai cũng là bạn.
+            if friend_count != len(member_ids):
+                raise SocialError("FRIENDSHIP_REQUIRED", 403, "Chỉ được thêm bạn bè vào nhóm.")
+
+            conversation_id = await store.create_group_conversation(db, caller.id, name, member_ids)
+            row = await store.get_conversation(db, conversation_id, caller.id)
+            group = conversation_to_json(row)
+            await store.save_idempotency_response(db, caller.id, idempotency_key, group)
+
+    return JSONResponse(group, status_code=201)
 
 
 @public.get("/conversations")
@@ -264,7 +324,7 @@ async def list_conversations(
         try:
             after_time = datetime.fromisoformat(values[0])
             after_id = UUID(values[1])
-        except (ValueError, TypeError):
+        except ValueError:
             raise invalid_cursor()
 
     rows = await store.list_conversations(caller.id, limit + 1, after_time, after_id)
@@ -273,10 +333,15 @@ async def list_conversations(
     if has_next_page:
         rows = rows[:limit]
 
-    from .postgres import conversation_to_json
+    items = []
+    for row in rows:
+        items.append(conversation_to_json(row))
 
-    items = [conversation_to_json(row) for row in rows]
-    next_cursor = encode_cursor([rows[-1]["created_at"], rows[-1]["id"]]) if has_next_page else None
+    next_cursor = None
+    if has_next_page:
+        last_row = rows[-1]
+        next_cursor = encode_cursor([last_row["created_at"], last_row["id"]])
+
     return {"items": items, "next_cursor": next_cursor}
 
 
@@ -286,9 +351,9 @@ async def get_conversation(
     conversation_id: UUID,
     caller: User = Depends(current_user),
 ):
-    from .postgres import conversation_to_json
+    store = request.app.state.store
 
-    row = await request.app.state.store.get_conversation(conversation_id, caller.id)
+    row = await store.get_conversation(store.pool, conversation_id, caller.id)
     if row is None:
         raise conversation_not_found()
     return conversation_to_json(row)
@@ -303,7 +368,9 @@ async def list_conversation_members(
     caller: User = Depends(current_user),
 ):
     store = request.app.state.store
-    if await store.get_type_if_member(conversation_id, caller.id) is None:
+
+    conversation_type = await store.get_type_if_member(conversation_id, caller.id)
+    if conversation_type is None:
         raise conversation_not_found()
 
     after_name = None
@@ -322,6 +389,13 @@ async def list_conversation_members(
     if has_next_page:
         rows = rows[:limit]
 
-    items = [{"id": str(row["id"]), "username": row["username"]} for row in rows]
-    next_cursor = encode_cursor([rows[-1]["username"], rows[-1]["id"]]) if has_next_page else None
+    items = []
+    for row in rows:
+        items.append({"id": str(row["id"]), "username": row["username"]})
+
+    next_cursor = None
+    if has_next_page:
+        last_row = rows[-1]
+        next_cursor = encode_cursor([last_row["username"], last_row["id"]])
+
     return {"items": items, "next_cursor": next_cursor}

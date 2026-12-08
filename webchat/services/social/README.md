@@ -13,11 +13,9 @@ Hợp đồng: phần `Social` và `Internal` trong [`openapi.yaml`](../../contr
 | #10 SOC1 lời mời kết bạn | Xong |
 | #11 SOC2 bạn bè | Xong |
 | #12 SOC3 chat riêng | Xong |
-| #13 SOC4 nhóm | Chưa làm |
-| #14 SOC5 danh sách hội thoại | Chưa làm |
+| #13 SOC4 nhóm | Xong |
+| #14 SOC5 danh sách hội thoại | Xong |
 | #15 SOC6 API nội bộ kiểm tra quyền | Xong |
-
-Endpoint chưa làm trả `501 NOT_IMPLEMENTED`.
 
 ## Cấu trúc
 
@@ -36,6 +34,8 @@ tests/
   test_friend_requests.py
   test_friends.py
   test_direct_chat.py
+  test_groups.py
+  test_conversations.py
   test_permissions.py
 ```
 
@@ -48,7 +48,7 @@ docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file te
 docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 ```
 
-Kết quả hiện tại: `29 passed`.
+Kết quả hiện tại: `45 passed`.
 
 CI chạy đúng lệnh trên mỗi khi có pull request sửa thư mục này.
 

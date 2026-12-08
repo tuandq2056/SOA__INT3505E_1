@@ -15,7 +15,7 @@ DC = GATEWAY_PORT=$(GATEWAY_PORT) WEB_PORT=$(WEB_PORT) MINIO_ACCESS_KEY=$(MINIO_
         identity social chat gateway web db \
         down clean ps logs seed test test-e2e test-ui test-schema test-load test-benchmark \
         test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf test-identity-hardcore \
-        gen-newman test-newman-generated
+        gen-newman test-newman-generated test-locust test-locust-headless
 
 help:
 	@echo "WebChat SOA - Makefile"
@@ -151,6 +151,29 @@ test-newman-generated:
 		-e webchat/apitest/environments/webchat.local.postman_environment.json \
 		-d webchat/apitest/generated/schemathesis_newman_data.json \
 		--folder "Integration Tests" --env-var "base_url=http://127.0.0.1:$(GATEWAY_PORT)" --bail
+
+test-locust:
+	@command -v locust >/dev/null 2>&1 || python3 -c "import locust" >/dev/null 2>&1 || { \
+		echo "Chua cai locust. Cai nhanh: pip install -r webchat/apitest/requirements-locust.txt"; exit 1; \
+	}
+	LOCUST_SCOPE=$${LOCUST_SCOPE:-all} python3 -m locust -f webchat/apitest/locustfile.py \
+		--host http://127.0.0.1:$(GATEWAY_PORT) --web-port $${LOCUST_WEB_PORT:-8089}
+
+test-locust-headless:
+	@command -v locust >/dev/null 2>&1 || python3 -c "import locust" >/dev/null 2>&1 || { \
+		echo "Chua cai locust. Cai nhanh: pip install -r webchat/apitest/requirements-locust.txt"; exit 1; \
+	}
+	@mkdir -p webchat/apitest/reports
+	LOCUST_SCOPE=$${LOCUST_SCOPE:-all} \
+	LOCUST_MAX_ERROR_RATE=$${LOCUST_MAX_ERROR_RATE:-0.01} \
+	LOCUST_MAX_P95_MS=$${LOCUST_MAX_P95_MS:-0} \
+	LOCUST_MAX_P99_MS=$${LOCUST_MAX_P99_MS:-0} \
+		python3 -m locust -f webchat/apitest/locustfile.py \
+			--host http://127.0.0.1:$(GATEWAY_PORT) \
+			--headless -u $${LOCUST_USERS:-20} -r $${LOCUST_SPAWN_RATE:-5} -t $${LOCUST_TIME:-20s} \
+			--only-summary \
+			--csv webchat/apitest/reports/locust \
+			--html webchat/apitest/reports/locust_report.html
 
 test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAuth } from '../auth/AuthProvider';
-import { api, apiMode, ApiError, errorMessage, isAbortError } from '../lib/api';
+import { api, ApiError, errorMessage, isAbortError } from '../lib/api';
 import type { Conversation, FriendRequest, FriendRequestDecision, PublicUser } from '../lib/api';
 import { Icon } from './Icon';
 import '../friends.css';
@@ -16,6 +16,22 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'outgoing', label: 'Lời mời đã gửi' },
   { id: 'find', label: 'Tìm bạn' },
 ];
+
+function samePeople(a: PublicUser[], b: PublicUser[]): boolean {
+  return a.length === b.length && a.every((person, index) => person.id === b[index].id && person.username === b[index].username);
+}
+
+function sameRequests(a: FriendRequest[], b: FriendRequest[]): boolean {
+  return a.length === b.length && a.every((request, index) => {
+    const other = b[index];
+    return request.id === other.id
+      && request.status === other.status
+      && request.sender.id === other.sender.id
+      && request.sender.username === other.sender.username
+      && request.recipient.id === other.recipient.id
+      && request.recipient.username === other.recipient.username;
+  });
+}
 
 function PersonAvatar({ name }: { name: string }) {
   const color = [...name].reduce((sum, character) => sum + character.codePointAt(0)!, 0) % 6;
@@ -50,7 +66,15 @@ function RemoveFriendDialog({ person, busy, error, onClose, onConfirm }: {
   </dialog>;
 }
 
-export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conversation: Conversation) => void }) {
+export function FriendsPanel({
+  onOpenConversation,
+  onIncomingCountChange,
+  onConversationReady,
+}: {
+  onOpenConversation: (conversation: Conversation) => void;
+  onIncomingCountChange?: (count: number) => void;
+  onConversationReady?: (conversation: Conversation) => void;
+}) {
   const { user, accessToken } = useAuth();
   const [tab, setTab] = useState<Tab>('friends');
   const [friends, setFriends] = useState<PublicUser[]>([]);
@@ -70,25 +94,40 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
   const [reverseInvitation, setReverseInvitation] = useState<{ id: string; person: PublicUser } | null>(null);
   const [removePerson, setRemovePerson] = useState<PublicUser | null>(null);
   const listControllers = useRef<Partial<Record<ListTab, AbortController>>>({});
+  const silentControllers = useRef<Partial<Record<ListTab, AbortController>>>({});
   const lookupController = useRef<AbortController | null>(null);
   const actionController = useRef<AbortController | null>(null);
   const usernameInput = useRef<HTMLInputElement>(null);
+  const incomingLoadedRef = useRef(false);
   const currentUserId = user?.id;
 
-  const loadList = useCallback(async (kind: ListTab, cursor?: string) => {
+  const loadList = useCallback(async (kind: ListTab, cursor?: string, silent = false) => {
     if (!accessToken || !currentUserId) return;
-    if (cursor && listControllers.current[kind]) return;
-    listControllers.current[kind]?.abort();
+    if (silent) {
+      if (actionController.current || listControllers.current[kind] || silentControllers.current[kind]) return;
+    } else {
+      if (cursor && listControllers.current[kind]) return;
+      silentControllers.current[kind]?.abort();
+      delete silentControllers.current[kind];
+      listControllers.current[kind]?.abort();
+    }
     const controller = new AbortController();
-    listControllers.current[kind] = controller;
-    setListState(previous => ({ ...previous, [kind]: { ...previous[kind], loading: true, error: '' } }));
+    if (silent) {
+      silentControllers.current[kind] = controller;
+    } else {
+      listControllers.current[kind] = controller;
+      setListState(previous => ({ ...previous, [kind]: { ...previous[kind], loading: true, error: '' } }));
+    }
     try {
       let nextCursor: string | null;
       if (kind === 'friends') {
         const page = await api.listFriends(accessToken, { cursor, limit: 30, signal: controller.signal });
         if (controller.signal.aborted) return;
         const people = page.items.filter(person => person.id !== currentUserId);
-        setFriends(previous => [...new Map([...(cursor ? previous : []), ...people].map(person => [person.id, person])).values()]);
+        setFriends(previous => {
+          const next = [...new Map([...(cursor ? previous : []), ...people].map(person => [person.id, person])).values()];
+          return silent && samePeople(previous, next) ? previous : next;
+        });
         nextCursor = page.next_cursor;
       } else {
         const page = await api.listFriendRequests(accessToken, { direction: kind, status: 'pending', cursor, limit: 30, signal: controller.signal });
@@ -99,20 +138,35 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
             : request.sender.id === currentUserId && request.recipient.id !== currentUserId
         ));
         const setter = kind === 'incoming' ? setIncoming : setOutgoing;
-        setter(previous => [...new Map([...(cursor ? previous : []), ...requests].map(request => [request.id, request])).values()]);
+        setter(previous => {
+          const next = [...new Map([...(cursor ? previous : []), ...requests].map(request => [request.id, request])).values()];
+          return silent && sameRequests(previous, next) ? previous : next;
+        });
         nextCursor = page.next_cursor;
       }
-      setListState(previous => ({ ...previous, [kind]: { loading: false, error: '', cursor: nextCursor === cursor ? null : nextCursor } }));
+      const computedCursor = nextCursor === cursor ? null : nextCursor;
+      setListState(previous => {
+        const current = previous[kind];
+        if (silent && !current.loading && !current.error && current.cursor === computedCursor) {
+          return previous;
+        }
+        return { ...previous, [kind]: { loading: false, error: '', cursor: computedCursor } };
+      });
     } catch (cause) {
-      if (!controller.signal.aborted && !isAbortError(cause)) {
+      if (!silent && !controller.signal.aborted && !isAbortError(cause)) {
         setListState(previous => ({ ...previous, [kind]: { ...previous[kind], loading: false, error: errorMessage(cause) } }));
       }
     } finally {
-      if (listControllers.current[kind] === controller) delete listControllers.current[kind];
+      if (silent) {
+        if (silentControllers.current[kind] === controller) delete silentControllers.current[kind];
+      } else if (listControllers.current[kind] === controller) {
+        delete listControllers.current[kind];
+      }
     }
   }, [accessToken, currentUserId]);
 
   useEffect(() => {
+    incomingLoadedRef.current = false;
     setFriends([]); setIncoming([]); setOutgoing([]);
     setFoundUser(null); setReverseInvitation(null); setFeedback(''); setActionError('');
     setLookupLoading(false); setLookupError(''); setBusyKey(null); setRemovePerson(null);
@@ -120,11 +174,39 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
     return () => {
       Object.values(listControllers.current).forEach(controller => controller?.abort());
       listControllers.current = {};
+      Object.values(silentControllers.current).forEach(controller => controller?.abort());
+      silentControllers.current = {};
       lookupController.current?.abort();
       actionController.current?.abort();
       actionController.current = null;
     };
   }, [loadList]);
+
+  useEffect(() => {
+    if (!listState.incoming.loading && !listState.incoming.error) {
+      incomingLoadedRef.current = true;
+    }
+    if (incomingLoadedRef.current) {
+      onIncomingCountChange?.(incoming.length);
+    }
+  }, [incoming, listState.incoming.loading, listState.incoming.error, onIncomingCountChange]);
+
+  useEffect(() => {
+    if (!accessToken || !currentUserId) return;
+    const poll = () => {
+      if (document.hidden) return;
+      void loadList('incoming', undefined, true);
+      void loadList('friends', undefined, true);
+    };
+    const interval = window.setInterval(poll, 3_000);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [accessToken, currentUserId, loadList]);
 
   useEffect(() => { if (tab === 'find') usernameInput.current?.focus(); }, [tab]);
 
@@ -162,6 +244,8 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
 
   async function runAction(key: string, operation: (signal: AbortSignal) => Promise<void>) {
     if (!accessToken || actionController.current || Object.keys(listControllers.current).length) return;
+    Object.values(silentControllers.current).forEach(controller => controller?.abort());
+    silentControllers.current = {};
     const controller = new AbortController();
     actionController.current = controller;
     setBusyKey(key); setActionError(''); setFeedback('');
@@ -197,9 +281,18 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
   }
 
   function decide(requestId: string, decision: FriendRequestDecision, person: PublicUser) {
+    const token = accessToken!;
     void runAction(`${decision}:${requestId}`, async signal => {
-      const result = await api.decideFriendRequest(accessToken!, requestId, decision, signal);
-      if (!signal.aborted) recordDecision(result, requestId, decision, person);
+      const result = await api.decideFriendRequest(token, requestId, decision, signal);
+      if (signal.aborted) return;
+      recordDecision(result, requestId, decision, person);
+      if (decision === 'accepted') {
+        void api.putDirectConversation(token, result.sender.id)
+          .then(conversation => {
+            if (conversation?.id) onConversationReady?.(conversation);
+          })
+          .catch(() => {});
+      }
     });
   }
 
@@ -276,10 +369,30 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
       <button type="button" className="primary-button friend-find-button" onClick={() => changeTab('find')}><Icon name="search" size={18} />Tìm bạn</button>
     </header>
     <div className="friends-tabs" role="tablist" aria-label="Quản lý bạn bè">
-      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`friends-content-${item.id}`} id={`friends-tab-${item.id}`} onClick={() => changeTab(item.id)}>{item.label}</button>)}
+      {tabs.map(item => {
+        const badgeCount = item.id === 'incoming' ? incoming.length : 0;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-label={item.label}
+            aria-selected={tab === item.id}
+            aria-controls={`friends-content-${item.id}`}
+            id={`friends-tab-${item.id}`}
+            onClick={() => changeTab(item.id)}
+          >
+            <span>{item.label}</span>
+            {badgeCount > 0 && (
+              <span className="friends-tab-badge" data-testid="incoming-requests-badge" aria-hidden="true">
+                {badgeCount > 99 ? '99+' : badgeCount}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
     <div className="friends-body" role="tabpanel" id={`friends-content-${tab}`} aria-labelledby={`friends-tab-${tab}`}>
-      {apiMode === 'mock' && <p className="friends-mock-note"><Icon name="info" size={17} /><span>Dữ liệu mô phỏng. Tải lại danh sách sẽ khôi phục dữ liệu mẫu.</span></p>}
       {feedback && <div className="notice friend-feedback" role="status"><Icon name="check" size={19} /><span>{feedback}</span></div>}
       {actionError && !removePerson && <div className="notice error-notice" role="alert"><Icon name="alert" size={19} /><span>{actionError}</span></div>}
       {reverseInvitation && <div className="friend-reverse-invite"><span>Lời mời từ @{reverseInvitation.person.username}</span><button type="button" className="friend-chat-button" disabled={actionsDisabled} onClick={() => decide(reverseInvitation.id, 'accepted', reverseInvitation.person)}>Chấp nhận lời mời</button></div>}

@@ -133,8 +133,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install PyYAML for OpenAPI schema checks
-        run: python3 -m pip install --quiet pyyaml
+      - name: Install PyYAML and Locust for schema and load checks
+        run: python3 -m pip install --quiet pyyaml -r apitest/requirements-locust.txt
       - name: Start full stack including containerized web
         run: docker compose up -d --build --wait
       - name: Verify live OpenAPI schemas and X-Request-ID
@@ -143,6 +143,22 @@ jobs:
         run: BASE_URL=http://127.0.0.1:8080 WEB_URL=http://127.0.0.1:5173 node apitest/load_smoke.mjs
       - name: "Run #6 TST3 dataset seed and p95 latency benchmark (CI smoke scale)"
         run: BASE_URL=http://127.0.0.1:8080 LOAD_ROOMS=5 LOAD_MSGS_PER_ROOM=200 CONCURRENCY=8 MEASURE_OPS=60 node apitest/load_benchmark.mjs
+      - name: Run Locust p95/p99 load test across Identity, Social & Chat
+        run: |
+          mkdir -p apitest/reports
+          LOCUST_SCOPE=all LOCUST_MAX_ERROR_RATE=0.01 \
+            python3 -m locust -f apitest/locustfile.py \
+              --host http://127.0.0.1:8080 \
+              --headless -u 10 -r 5 -t 12s --only-summary \
+              --csv apitest/reports/locust \
+              --html apitest/reports/locust_report.html
+      - name: Upload Locust p95/p99 HTML & CSV report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: locust-p95-p99-report
+          path: webchat/apitest/reports/
+          if-no-files-found: ignore
       - name: Teardown stack
         if: always()
         run: |
@@ -169,6 +185,11 @@ jobs:
           npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
             -e apitest/environments/webchat.local.postman_environment.json \
             --folder "Integration Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
+      - name: Run Portman Contract Variation Tests (38 cases across Identity, Social & Chat)
+        run: |
+          npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \
+            -e apitest/environments/webchat.local.postman_environment.json \
+            --folder "Variation Tests" --env-var "base_url=http://127.0.0.1:8080" --bail
       - name: Teardown stack
         if: always()
         run: |

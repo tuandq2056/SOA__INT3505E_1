@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import uuid
 from datetime import timezone
@@ -50,18 +51,20 @@ SELECT_FRIEND_REQUEST = """
     JOIN social.users recipient ON recipient.id = r.recipient_id
 """
 
+# Các hội thoại mà $1 là thành viên; chat riêng thì kèm thêm người còn lại (peer).
 SELECT_CONVERSATION = """
     SELECT c.id, c.type, c.name, c.created_by, c.created_at,
            creator.username AS creator_name,
            peer.id AS peer_id, peer.username AS peer_name,
-           (SELECT count(*) FROM social.conversation_members cm WHERE cm.conversation_id = c.id)::int AS member_count
+           (SELECT count(*) FROM social.conversation_members all_members
+            WHERE all_members.conversation_id = c.id) AS member_count
     FROM social.conversations c
-    JOIN social.conversation_members self_m
-      ON self_m.conversation_id = c.id AND self_m.user_id = $1
+    JOIN social.conversation_members my_membership
+      ON my_membership.conversation_id = c.id AND my_membership.user_id = $1
     JOIN social.users creator ON creator.id = c.created_by
-    LEFT JOIN social.conversation_members peer_m
-      ON peer_m.conversation_id = c.id AND peer_m.user_id <> $1 AND c.type = 'direct'
-    LEFT JOIN social.users peer ON peer.id = peer_m.user_id
+    LEFT JOIN social.conversation_members peer_membership
+      ON peer_membership.conversation_id = c.id AND peer_membership.user_id <> $1 AND c.type = 'direct'
+    LEFT JOIN social.users peer ON peer.id = peer_membership.user_id
 """
 
 SELECT_FRIENDS = """
@@ -72,6 +75,13 @@ SELECT_FRIENDS = """
         UNION ALL
         SELECT user_low FROM social.friendships WHERE user_high = $1
     )
+"""
+
+SELECT_MEMBERS = """
+    SELECT u.id, u.username
+    FROM social.conversation_members m
+    JOIN social.users u ON u.id = m.user_id
+    WHERE m.conversation_id = $1
 """
 
 
@@ -214,25 +224,6 @@ class Postgres:
         )
         return conversation_id
 
-    async def get_direct_conversation(self, conversation_id, viewer_id):
-        row = await self.pool.fetchrow(
-            """
-            SELECT c.id, c.created_at, peer.id AS peer_id, peer.username AS peer_name
-            FROM social.conversations c
-            JOIN social.conversation_members m ON m.conversation_id = c.id
-            JOIN social.users peer ON peer.id = m.user_id
-            WHERE c.id = $1 AND m.user_id != $2
-            """,
-            conversation_id,
-            viewer_id,
-        )
-        return {
-            "id": str(row["id"]),
-            "type": "direct",
-            "peer": {"id": str(row["peer_id"]), "username": row["peer_name"]},
-            "created_at": to_utc_text(row["created_at"]),
-        }
-
     async def get_type_if_member(self, conversation_id, member_id):
         conversation_type = await self.pool.fetchval(
             """
@@ -289,48 +280,126 @@ class Postgres:
             high,
         )
 
+    async def lock_friends_among(self, db, user_id, member_ids):
+        # Người kia có thể nằm ở user_low hoặc user_high nên phải xét cả hai cột.
+        rows = await db.fetch(
+            """
+            SELECT 1 FROM social.friendships
+            WHERE (user_low = $1 AND user_high = ANY($2))
+               OR (user_high = $1 AND user_low = ANY($2))
+            FOR UPDATE
+            """,
+            user_id,
+            member_ids,
+        )
+        return len(rows)
+
+    async def create_group_conversation(self, db, creator_id, name, member_ids):
+        conversation_id = uuid.uuid4()
+        await db.execute(
+            "INSERT INTO social.conversations (id, type, name, created_by) VALUES ($1, 'group', $2, $3)",
+            conversation_id,
+            name,
+            creator_id,
+        )
+
+        member_rows = [(conversation_id, creator_id)]
+        for member_id in member_ids:
+            member_rows.append((conversation_id, member_id))
+        await db.executemany(
+            "INSERT INTO social.conversation_members (conversation_id, user_id) VALUES ($1, $2)",
+            member_rows,
+        )
+        return conversation_id
+
+    async def delete_expired_keys(self, db, user_id):
+        await db.execute(
+            """
+            DELETE FROM social.idempotency_keys
+            WHERE user_id = $1 AND created_at < now() - interval '24 hours'
+            """,
+            user_id,
+        )
+
+    async def claim_idempotency_key(self, db, user_id, key, request_hash):
+        # response tạm là {}, tạo nhóm xong mới lưu kết quả thật.
+        inserted_key = await db.fetchval(
+            """
+            INSERT INTO social.idempotency_keys (user_id, key, request_hash, response)
+            VALUES ($1, $2, $3, '{}')
+            ON CONFLICT DO NOTHING
+            RETURNING key
+            """,
+            user_id,
+            key,
+            request_hash,
+        )
+        return inserted_key is not None
+
+    async def get_idempotency_key(self, db, user_id, key):
+        row = await db.fetchrow(
+            "SELECT request_hash, response FROM social.idempotency_keys WHERE user_id = $1 AND key = $2",
+            user_id,
+            key,
+        )
+        saved_response = json.loads(row["response"])
+        return {"request_hash": row["request_hash"], "response": saved_response}
+
+    async def save_idempotency_response(self, db, user_id, key, response):
+        await db.execute(
+            "UPDATE social.idempotency_keys SET response = $3 WHERE user_id = $1 AND key = $2",
+            user_id,
+            key,
+            json.dumps(response),
+        )
+
     async def list_conversations(self, user_id, row_count, after_time, after_id):
         order = " ORDER BY c.created_at DESC, c.id DESC LIMIT $2"
+
         if after_time is None:
-            return await self.pool.fetch(
+            rows = await self.pool.fetch(
                 SELECT_CONVERSATION + order,
                 user_id,
                 row_count,
             )
-        after = " WHERE (c.created_at < $3 OR (c.created_at = $3 AND c.id < $4))"
-        return await self.pool.fetch(
-            SELECT_CONVERSATION + after + order,
-            user_id,
-            row_count,
-            after_time,
-            after_id,
-        )
+        else:
+            after = " WHERE (c.created_at < $3 OR (c.created_at = $3 AND c.id < $4))"
+            rows = await self.pool.fetch(
+                SELECT_CONVERSATION + after + order,
+                user_id,
+                row_count,
+                after_time,
+                after_id,
+            )
+        return rows
 
-    async def get_conversation(self, conversation_id, user_id):
-        return await self.pool.fetchrow(
+    async def get_conversation(self, db, conversation_id, user_id):
+        # db là self.pool, hoặc kết nối đang trong transaction để thấy nhóm vừa tạo.
+        return await db.fetchrow(
             SELECT_CONVERSATION + " WHERE c.id = $2",
             user_id,
             conversation_id,
         )
 
     async def list_conversation_members(self, conversation_id, row_count, after_name, after_id):
-        base = """
-            SELECT u.id, u.username
-            FROM social.conversation_members m
-            JOIN social.users u ON u.id = m.user_id
-            WHERE m.conversation_id = $1
-        """
         order = " ORDER BY u.username, u.id LIMIT $2"
+
         if after_name is None:
-            return await self.pool.fetch(base + order, conversation_id, row_count)
-        after = " AND (u.username > $3 OR (u.username = $3 AND u.id > $4))"
-        return await self.pool.fetch(
-            base + after + order,
-            conversation_id,
-            row_count,
-            after_name,
-            after_id,
-        )
+            rows = await self.pool.fetch(
+                SELECT_MEMBERS + order,
+                conversation_id,
+                row_count,
+            )
+        else:
+            after = " AND (u.username > $3 OR (u.username = $3 AND u.id > $4))"
+            rows = await self.pool.fetch(
+                SELECT_MEMBERS + after + order,
+                conversation_id,
+                row_count,
+                after_name,
+                after_id,
+            )
+        return rows
 
 
 async def migrate():
