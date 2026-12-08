@@ -14,6 +14,7 @@ from .read_state import router as read_state_router
 from .security import SocialPermissions, Tokens
 from .socket import Rooms, chat_socket
 from .summary import OllamaSummarizer, router as summary_router
+from .transcription import VoiceTranscriber
 from .tts import AzureTtsClient, router as tts_router
 
 
@@ -34,6 +35,7 @@ async def lifespan(app):
                                                 int(os.getenv("OLLAMA_NUM_THREADS", "4")))
             state.tts = AzureTtsClient(tts_http)
             state.store = Postgres(pool)
+            state.transcriber = VoiceTranscriber(pool, state.objects)
             state.rooms = Rooms()
             state.wake = asyncio.Event()
             worker = asyncio.create_task(relay(state.store, state.rooms.publish, state.wake))

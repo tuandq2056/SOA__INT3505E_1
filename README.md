@@ -72,9 +72,11 @@ Máy chủ cần kết nối mạng để tải image và model (riêng trọng 
 Để đổi model, đặt `OLLAMA_MODEL` trong `webchat/.env` rồi chạy lại lệnh Compose. Cấu hình mặc định dùng bốn luồng CPU.
 Biến `OLLAMA_NUM_THREADS` cho phép điều chỉnh theo máy chủ. Tóm tắt nhiều tin nhắn trên CPU có thể mất vài phút. [Model trên Ollama](https://ollama.com/library/qwen3:4b-instruct)
 
-Khi bạn chọn hội thoại, Chat lưu mốc đọc cũ và số thứ tự tin mới nhất rồi đánh dấu đã đọc. Nút **Tóm tắt tin chưa đọc** lấy tối đa 100 tin văn bản mới nhất của người khác mà bạn chưa đọc khi mở hội thoại.
+Khi tóm tắt lần đầu một tin thoại, Chat tải Whisper `base` đa ngôn ngữ từ Hugging Face nếu máy chủ chưa có model. Chat chép lời trên CPU, lưu bản chép trong PostgreSQL và gửi nội dung đó cùng tin văn bản cho Ollama. Volume `whisper_models` giữ model qua các lần khởi động. Bản ghi im lặng được bỏ qua.
 
-**Tóm tắt theo thời gian** cho phép chọn ngày giờ trên thiết bị và số tin văn bản từ 1 đến 100. Phạm vi bao gồm cả phút kết thúc và tin của mọi người, kể cả tin đã đọc. Ví dụ, nếu có 150 tin và bạn chọn 20, Chat lấy 20 tin mới nhất trong khoảng, sắp theo thời gian từ cũ đến mới và cho biết có 130 tin cũ hơn.
+Khi bạn chọn hội thoại, Chat lưu mốc đọc cũ và số thứ tự tin mới nhất rồi đánh dấu đã đọc. Nút **Tóm tắt tin chưa đọc** lấy tối đa 100 tin văn bản hoặc tin thoại mới nhất của người khác mà bạn chưa đọc khi mở hội thoại.
+
+**Tóm tắt theo thời gian** cho phép chọn ngày giờ trên thiết bị và tổng số tin văn bản và tin thoại từ 1 đến 100. Phạm vi bao gồm cả phút kết thúc và tin của mọi người, kể cả tin đã đọc. Ví dụ, nếu có 150 tin và bạn chọn 20, Chat lấy 20 tin mới nhất trong khoảng, sắp theo thời gian từ cũ đến mới và cho biết có 130 tin cũ hơn.
 
 ### Chế độ frontend dev HMR / mock (tuỳ chọn)
 
