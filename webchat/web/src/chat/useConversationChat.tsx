@@ -13,7 +13,7 @@ import type {
 } from '../lib/api';
 import { ChatConnection } from './realtime';
 import type { ConnectionState, PendingMessage } from './realtime';
-import { mergeConversationMessages } from './messageState';
+import { countUnreadMessages, isUnreadEligibleMessage, mergeConversationMessages } from './messageState';
 import { getTtsPreference, LivePlaybackController, saveTtsPreference } from './ttsQueue';
 
 export interface ConversationData {
@@ -68,7 +68,7 @@ function inferUnreadBoundarySeq(
       message =>
         message.seq <= latestSeq &&
         message.sender.id !== userId &&
-        message.content.type === 'text',
+        isUnreadEligibleMessage(message),
     )
     .sort((a, b) => b.seq - a.seq);
   if (eligible.length === 0) return null;
@@ -81,7 +81,7 @@ function collectUnreadPeerMessages(
   record: ConversationData,
   userId: string,
 ): { replayKey: string; messages: Message[] } | null {
-  const liveUnreadCount = record.readState?.unread_text_count ?? 0;
+  const liveUnreadCount = countUnreadMessages(record, userId);
   if (record.openedUnreadCount <= 0 && liveUnreadCount <= 0) return null;
   const snapshotMax = record.unreadSnapshotSeq ?? record.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER;
   const boundarySeq =
@@ -186,7 +186,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const clearUnreadVisit = useCallback((id: string, options?: { clearSummary?: boolean }) => {
     update(id, previous => {
       const clearSummary = Boolean(options?.clearSummary);
-      const stillUnread = Boolean(previous.readState && previous.readState.unread_text_count > 0);
+      const stillUnread = countUnreadMessages(previous, user?.id ?? '') > 0;
       const nextBoundarySeq = stillUnread ? previous.readState!.last_read_seq : null;
       const summaryUnchanged = !clearSummary || (previous.summary === null && previous.summaryError === '');
       if (
@@ -207,7 +207,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         ...(clearSummary ? { summary: null, summaryError: '' } : {}),
       };
     });
-  }, [update]);
+  }, [update, user?.id]);
 
   const startRequest = useCallback((kind: RequestKind, id: string) => {
     const key = `${kind}:${id}`;
@@ -225,8 +225,14 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       }
       const extra = previous.messages.filter(message => message.content.type === 'text' && message.seq > result.latest_seq && message.seq > result.last_read_seq && message.sender.id !== user?.id).length;
       const nextUnreadCount = result.unread_text_count + extra;
+      const nextReadState = {
+        ...result,
+        latest_seq: Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
+        unread_text_count: nextUnreadCount,
+      };
+      const hasUnread = countUnreadMessages({ messages: previous.messages, readState: nextReadState }, user?.id ?? '') > 0;
       const nextBoundarySeq =
-        nextUnreadCount > 0
+        hasUnread
           ? (previous.unreadBoundarySeq ?? result.last_read_seq)
           : previous.openedUnreadCount > 0
             ? previous.unreadBoundarySeq
@@ -234,11 +240,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       return {
         ...previous, readLoading: false, readError: '', readSnapshotSeq: result.latest_seq,
         unreadBoundarySeq: nextBoundarySeq,
-        readState: {
-          ...result,
-          latest_seq: Math.max(result.latest_seq, ...previous.messages.map(message => message.seq), 0),
-          unread_text_count: nextUnreadCount,
-        },
+        readState: nextReadState,
       };
     });
   }, [update, user?.id]);
@@ -277,7 +279,13 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
               ...previous,
               visitId: null,
               openedUnreadCount: 0,
-              unreadBoundarySeq: result.unread_text_count > 0 ? result.last_read_seq : null,
+              unreadBoundarySeq:
+                countUnreadMessages(
+                  { messages: previous.messages, readState: result },
+                  user?.id ?? '',
+                ) > 0
+                  ? result.last_read_seq
+                  : null,
               unreadSnapshotSeq: null,
             };
           }
@@ -291,7 +299,13 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
               (previous.readState && previous.readState.last_read_seq < result.latest_seq
                 ? previous.readState.last_read_seq
                 : inferUnreadBoundarySeq(previous.messages, openedCount, result.latest_seq, user?.id ?? ''));
-          } else if (previous.readState && previous.readState.unread_text_count > 0) {
+          } else if (
+            countUnreadMessages(
+              { messages: previous.messages, readState: previous.readState },
+              user?.id ?? '',
+            ) > 0 &&
+            previous.readState
+          ) {
             boundarySeq = previous.unreadBoundarySeq ?? previous.readState.last_read_seq;
             snapshotSeq = previous.unreadSnapshotSeq;
           }
@@ -316,7 +330,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     } finally {
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
-  }, [accessToken, startRequest, update, updateReadState]);
+  }, [accessToken, startRequest, update, updateReadState, user?.id]);
 
   const loadPeerReceipt = useCallback(async (id: string) => {
     if (!accessToken) return;
@@ -335,7 +349,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     } finally {
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
-  }, [accessToken, startRequest, update]);
+  }, [accessToken, startRequest, update, user?.id]);
 
   const loadHistory = useCallback(async (id: string) => {
     if (!accessToken) return;
@@ -361,7 +375,13 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
               previous.unreadSnapshotSeq ?? merged.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER,
               currentUserId,
             );
-          } else if (merged.readState && merged.readState.unread_text_count > 0) {
+          } else if (
+            countUnreadMessages(
+              { messages: merged.messages, readState: merged.readState },
+              currentUserId,
+            ) > 0 &&
+            merged.readState
+          ) {
             nextBoundarySeq = merged.readState.last_read_seq;
           }
         }
@@ -425,7 +445,8 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
                     (merged.readState.latest_seq > previous.readState.latest_seq &&
                       messages.some(item => item.sender.id !== user.id))),
                 );
-              const hasUnreadNow = Boolean(merged.readState && merged.readState.unread_text_count > 0);
+              const hasUnreadNow =
+                countUnreadMessages({ messages: merged.messages, readState: merged.readState }, user.id) > 0;
               const nextBoundarySeq =
                 previous.unreadBoundarySeq ??
                 (hasUnreadNow ? (merged.readState?.last_read_seq ?? null) : null);
@@ -693,7 +714,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const markRead = useCallback(async (id: string) => {
     const record = dataRef.current[id];
-    if (!accessToken || !record?.readState || record.markingRead || record.readLoading || !record.messages.length || record.readState.unread_text_count === 0) return;
+    if (!accessToken || !record?.readState || record.markingRead || record.readLoading || !record.messages.length || countUnreadMessages(record, user?.id ?? '') === 0) return;
     const through = Math.min(Math.max(...record.messages.map(message => message.seq)), record.readState.latest_seq);
     if (through <= record.readState.last_read_seq) return;
     const { controller, key, version } = startRequest('mark', id);
@@ -709,7 +730,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       if (!controller.signal.aborted && generation.current === version) update(id, previous => ({ ...previous, markingRead: false }));
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
-  }, [accessToken, startRequest, update, updateReadState]);
+  }, [accessToken, startRequest, update, updateReadState, user?.id]);
 
   const dismissUnread = useCallback((id: string) => {
     clearUnreadVisit(id, { clearSummary: true });
@@ -717,7 +738,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const summarizeUnread = useCallback(async (id: string) => {
     const record = dataRef.current[id];
-    const liveUnreadCount = record?.readState?.unread_text_count ?? 0;
+    const liveUnreadCount = countUnreadMessages(record, user?.id ?? '');
     const openedUnreadCount = record?.openedUnreadCount ?? 0;
     if (
       !accessToken ||
@@ -745,7 +766,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       if (!controller.signal.aborted && generation.current === version) update(id, previous => ({ ...previous, summaryLoading: false }));
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
-  }, [accessToken, startRequest, update]);
+  }, [accessToken, startRequest, update, user?.id]);
 
   const summarizeRange = useCallback(async (id: string, range: SummaryRange) => {
     if (!accessToken) return;
@@ -766,7 +787,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       }
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
-  }, [accessToken, startRequest, update]);
+  }, [accessToken, startRequest, update, user?.id]);
 
   const cancelRangeSummary = useCallback((id: string) => {
     const key = `rangeSummary:${id}`;
@@ -813,7 +834,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       !activeRecord.initialized ||
       activeRecord.historyLoading ||
       !activeRecord.readState ||
-      activeRecord.readState.unread_text_count <= 0 ||
+      countUnreadMessages(activeRecord, user?.id ?? '') <= 0 ||
       activeRecord.markingRead ||
       activeRecord.readLoading ||
       activeRecord.readError ||

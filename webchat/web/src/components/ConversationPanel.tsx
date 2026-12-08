@@ -10,6 +10,7 @@ import type {
   PublicUser,
   SummaryRange,
 } from '../lib/api';
+import { countUnreadMessages, isUnreadEligibleMessage } from '../chat/messageState';
 import type { ConnectionState } from '../chat/realtime';
 import { useConversationChat } from '../chat/useConversationChat';
 import { AttachmentMessage } from './AttachmentMessage';
@@ -503,15 +504,19 @@ export function ConversationPanel({
       : activeGroupInfo?.name ?? conversation.name;
 
   const draftLength = [...draft].length;
-  const unreadCount = Math.max(openedUnreadCount, readState?.unread_text_count ?? 0);
+  const liveUnreadCount = countUnreadMessages({ messages, readState }, user.id);
+  const unreadCount = Math.max(openedUnreadCount, liveUnreadCount);
   const canSummarize = unreadCount > 0;
   const effectiveUnreadBoundary =
     unreadBoundarySeq ??
-    (readState && readState.unread_text_count > 0 ? readState.last_read_seq : null);
+    (liveUnreadCount > 0 && readState ? readState.last_read_seq : null);
   const unreadStartIndex =
     canSummarize && effectiveUnreadBoundary !== null
       ? messages.findIndex(
-          message => message.seq > effectiveUnreadBoundary && message.sender.id !== user.id,
+          message =>
+            message.seq > effectiveUnreadBoundary &&
+            isUnreadEligibleMessage(message) &&
+            message.sender.id !== user.id,
         )
       : -1;
 
