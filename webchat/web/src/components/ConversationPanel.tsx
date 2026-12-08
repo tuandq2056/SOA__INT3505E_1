@@ -4,6 +4,7 @@ import type { Conversation, PublicUser } from '../lib/api';
 import type { ConnectionState } from '../chat/realtime';
 import { useConversationChat } from '../chat/useConversationChat';
 import { Icon } from './Icon';
+import { UserNameTag } from './UserIdentity';
 import '../chat.css';
 
 const connectionLabels: Record<ConnectionState['status'], string> = {
@@ -119,7 +120,7 @@ export function ConversationPanel({ conversation, user, onBack }: {
     <header className="chat-heading">
       <button type="button" className="icon-button mobile-back" aria-label="Quay lại danh sách trò chuyện" onClick={onBack}><Icon name="back" /></button>
       <PersonAvatar name={name} />
-      <div><h2>{name}</h2><p>{conversation.type === 'direct' ? `@${conversation.peer.username} · Trò chuyện riêng` : `${conversation.member_count} thành viên`}</p></div>
+      <div><h2>{conversation.type === 'direct' ? <UserNameTag username={conversation.peer.username} /> : conversation.name}</h2><p>{conversation.type === 'direct' ? `@${conversation.peer.username} · Trò chuyện riêng` : `${conversation.member_count} thành viên`}</p></div>
       <button type="button" className="icon-button chat-refresh" aria-label="Tải lại lịch sử tin nhắn" disabled={historyLoading} onClick={reloadHistory}><Icon name="refresh" className={historyLoading ? 'rotating' : undefined} /></button>
     </header>
 
@@ -175,9 +176,9 @@ export function ConversationPanel({ conversation, user, onBack }: {
             <div className={`message-row ${own ? 'message-own' : 'message-received'}`} data-testid="message" data-own={String(own)} aria-label={`Tin nhắn của ${own ? 'bạn' : message.sender.username}`}>
               {!own && <PersonAvatar name={message.sender.username} />}
               <div className="message-bubble">
-                {!own && <span className="message-sender">{message.sender.username}</span>}
+                {!own && <span className="message-sender"><UserNameTag username={message.sender.username} /></span>}
                 <p>{message.content.type === 'text' ? message.content.text : `${message.content.type === 'audio' ? 'Bản ghi âm' : 'Tệp đính kèm'}: ${message.content.attachment.file_name}`}</p>
-                <div className="message-meta"><span>{own ? 'Bạn' : message.sender.username}</span>{validDate && <time dateTime={message.created_at}>{date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time>}</div>
+                <div className="message-meta"><span>{own ? 'Bạn' : <UserNameTag username={message.sender.username} />}</span>{validDate && <time dateTime={message.created_at}>{date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time>}</div>
               </div>
             </div>
           </div>;

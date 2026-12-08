@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, errorMessage, isAbortError, setUnauthorizedHandler, type Credentials, type PublicUser } from '../lib/api'
+import { api, ApiError, errorMessage, isAbortError, setUnauthorizedHandler, type Credentials, type PublicUser, type PublicUserV2 } from '../lib/api'
 import { loadSession, removeSession, saveSession, type Session } from './session'
 
 interface AuthState {
   user: PublicUser | null
+  profile: PublicUserV2 | null
   accessToken: string | null
   status: 'loading' | 'authenticated' | 'anonymous'
   sessionMessage: string | null
@@ -12,11 +13,13 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   login: (credentials: Credentials) => Promise<void>
   register: (credentials: Credentials) => Promise<void>
+  updateDisplayName: (displayName: string) => Promise<PublicUserV2>
+  setProfile: (profile: PublicUserV2 | null) => void
   logout: () => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
-const anonymous: AuthState = { user: null, accessToken: null, status: 'anonymous', sessionMessage: null }
+const anonymous: AuthState = { user: null, profile: null, accessToken: null, status: 'anonymous', sessionMessage: null }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ ...anonymous, status: 'loading' })
@@ -64,7 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
       setSession(stored)
-      setState({ user, accessToken: stored.accessToken, status: 'authenticated', sessionMessage: null })
+      setState({ user, profile: null, accessToken: stored.accessToken, status: 'authenticated', sessionMessage: null })
     }).catch((error: unknown) => {
       if (generation.current !== operation || controller.signal.aborted || isAbortError(error)) return
       clearSession(errorMessage(error))
@@ -114,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       activeSession.current = authenticatedSession
       saveSession(authenticatedSession)
       setSession(authenticatedSession)
-      setState({ user, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
+      setState({ user, profile: null, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
     } catch (error) {
       if (generation.current === operation && !controller.signal.aborted) {
         activeSession.current = null
@@ -136,9 +139,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback((credentials: Credentials) => authenticate(credentials, false), [authenticate])
   const register = useCallback((credentials: Credentials) => authenticate(credentials, true), [authenticate])
+  const setProfile = useCallback((profile: PublicUserV2 | null) => {
+    setState((previous) => ({ ...previous, profile }))
+  }, [])
+  const updateDisplayName = useCallback(async (displayName: string): Promise<PublicUserV2> => {
+    const token = activeSession.current?.accessToken
+    if (!token) throw new ApiError('UNAUTHENTICATED', 401)
+    const updated = await api.updateProfileV2(token, displayName)
+    setState((previous) => (
+      previous.accessToken === token ? { ...previous, profile: updated } : previous
+    ))
+    return updated
+  }, [])
   const logout = useCallback(() => clearSession(), [clearSession])
 
-  return <AuthContext.Provider value={{ ...state, login, register, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ ...state, login, register, updateDisplayName, setProfile, logout }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthContextValue {

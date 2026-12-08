@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { api, apiMode, ApiError, errorMessage, isAbortError } from '../lib/api';
 import type { Conversation, FriendRequest, FriendRequestDecision, PublicUser } from '../lib/api';
 import { Icon } from './Icon';
+import { matchesUserQuery, normalizeLookupUsername, UserNameTag } from './UserIdentity';
 import '../friends.css';
 
 type ListTab = 'friends' | 'incoming' | 'outgoing';
@@ -140,10 +141,10 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
     if (!accessToken || actionController.current) return;
     lookupController.current?.abort();
     setFoundUser(null); setReverseInvitation(null); setLookupError(''); setActionError(''); setFeedback('');
-    const exactUsername = username.trim().replace(/^@/, '');
+    const exactUsername = normalizeLookupUsername(username);
     if (!/^[A-Za-z0-9_]{3,32}$/.test(exactUsername)) {
       setLookupLoading(false);
-      setLookupError('Nhập chính xác username, gồm 3–32 ký tự chữ, số hoặc dấu gạch dưới.');
+      setLookupError('Nhập chính xác username (vd: lam hoặc tuan#4821), gồm 3–32 ký tự chữ, số hoặc dấu gạch dưới.');
       usernameInput.current?.focus();
       return;
     }
@@ -254,7 +255,7 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
   }
 
   if (!user || !accessToken) return null;
-  const displayedFriends = friends.filter(person => person.username.toLocaleLowerCase('vi').includes(filter.trim().toLocaleLowerCase('vi')));
+  const displayedFriends = friends.filter(person => matchesUserQuery(person.username, filter));
   const currentList = tab === 'find' ? null : listState[tab];
   const requests = tab === 'incoming' ? incoming : outgoing;
   const listsLoading = Object.values(listState).some(state => state.loading);
@@ -284,14 +285,14 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
       {actionError && !removePerson && <div className="notice error-notice" role="alert"><Icon name="alert" size={19} /><span>{actionError}</span></div>}
       {reverseInvitation && <div className="friend-reverse-invite"><span>Lời mời từ @{reverseInvitation.person.username}</span><button type="button" className="friend-chat-button" disabled={actionsDisabled} onClick={() => decide(reverseInvitation.id, 'accepted', reverseInvitation.person)}>Chấp nhận lời mời</button></div>}
       {tab === 'find' ? <>
-        <div className="friend-find-intro"><span className="friend-find-icon"><Icon name="search" size={27} /></span><h2>Tìm một người bạn</h2><p>Nhập chính xác username của người bạn muốn kết nối.</p></div>
+        <div className="friend-find-intro"><span className="friend-find-icon"><Icon name="search" size={27} /></span><h2>Tìm một người bạn</h2><p>Nhập chính xác username (hoặc dạng tên#tag) của người bạn muốn kết nối.</p></div>
         <form className="friend-lookup-form" onSubmit={findPerson} aria-busy={lookupLoading} noValidate>
           <label htmlFor="friend-username">Username của bạn bè</label>
-          <div className="friend-lookup-controls"><div className="input-wrap"><span aria-hidden="true">@</span><input ref={usernameInput} id="friend-username" name="friend-username" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Ví dụ: lam" value={username} disabled={!!busyKey} aria-invalid={!!lookupError} aria-describedby={lookupError ? 'friend-lookup-error' : 'friend-lookup-hint'} onChange={event => { lookupController.current?.abort(); setLookupLoading(false); setUsername(event.target.value); setFoundUser(null); setReverseInvitation(null); setLookupError(''); setActionError(''); setFeedback(''); }} /></div><button type="submit" className="primary-button" disabled={lookupLoading || !!busyKey}>{lookupLoading ? <span className="spinner" /> : <Icon name="search" size={18} />}Tìm kiếm</button></div>
-          {lookupError ? <p className="field-error" id="friend-lookup-error" role="alert">{lookupError}</p> : <p className="field-hint" id="friend-lookup-hint">Username gồm 3–32 ký tự chữ, số hoặc dấu gạch dưới.</p>}
+          <div className="friend-lookup-controls"><div className="input-wrap"><span aria-hidden="true">@</span><input ref={usernameInput} id="friend-username" name="friend-username" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Ví dụ: lam hoặc tuan#4821" value={username} disabled={!!busyKey} aria-invalid={!!lookupError} aria-describedby={lookupError ? 'friend-lookup-error' : 'friend-lookup-hint'} onChange={event => { lookupController.current?.abort(); setLookupLoading(false); setUsername(event.target.value); setFoundUser(null); setReverseInvitation(null); setLookupError(''); setActionError(''); setFeedback(''); }} /></div><button type="submit" className="primary-button" disabled={lookupLoading || !!busyKey}>{lookupLoading ? <span className="spinner" /> : <Icon name="search" size={18} />}Tìm kiếm</button></div>
+          {lookupError ? <p className="field-error" id="friend-lookup-error" role="alert">{lookupError}</p> : <p className="field-hint" id="friend-lookup-hint">Username gồm 3–32 ký tự chữ, số hoặc dấu gạch dưới (có thể nhập tên#tag).</p>}
         </form>
         {lookupLoading && <div className="friends-loading" role="status"><span className="spinner" />Đang tìm người dùng…</div>}
-        {foundUser && <div className="friend-search-result" aria-label="Kết quả tìm người dùng"><div className="friend-person"><PersonAvatar name={foundUser.username} /><div><strong>{foundUser.username}</strong><span>@{foundUser.username}</span></div></div>
+        {foundUser && <div className="friend-search-result" aria-label="Kết quả tìm người dùng"><div className="friend-person"><PersonAvatar name={foundUser.username} /><div><strong><UserNameTag username={foundUser.username} /></strong><span>@{foundUser.username}</span></div></div>
           {foundUser.id === user.id ? <span className="friend-relationship">Đây là tài khoản của bạn</span>
             : knownFriend ? <><span className="friend-relationship"><Icon name="check" size={16} />Đã là bạn bè</span>{friendshipActions(foundUser)}</>
             : knownIncoming ? <div className="friend-row-actions"><span className="friend-relationship">Đã gửi lời mời cho bạn</span><button type="button" className="friend-chat-button" disabled={actionsDisabled} onClick={() => decide(knownIncoming.id, 'accepted', foundUser)}>Chấp nhận</button></div>
@@ -306,11 +307,11 @@ export function FriendsPanel({ onOpenConversation }: { onOpenConversation: (conv
         {currentList?.error && <div className="notice error-notice" role="alert"><Icon name="alert" size={19} /><div><span>{currentList.error}</span><button type="button" className="text-button" onClick={refresh}>Thử lại</button></div></div>}
         {currentList?.loading && <div className="friends-loading" role="status"><span className="spinner" />Đang tải {tab === 'friends' ? 'bạn bè' : 'lời mời'}…</div>}
         {tab === 'friends' ? <ul className="friends-list" aria-label="Danh sách bạn bè" aria-busy={currentList?.loading}>
-          {displayedFriends.map(person => <li key={person.id} className="friend-row" aria-label={`Bạn bè ${person.username}`} data-testid="friend-row"><div className="friend-person"><PersonAvatar name={person.username} /><div><strong>{person.username}</strong><span>@{person.username}</span></div></div>{friendshipActions(person)}</li>)}
+          {displayedFriends.map(person => <li key={person.id} className="friend-row" aria-label={`Bạn bè ${person.username}`} data-testid="friend-row"><div className="friend-person"><PersonAvatar name={person.username} /><div><strong><UserNameTag username={person.username} /></strong><span>@{person.username}</span></div></div>{friendshipActions(person)}</li>)}
         </ul> : <ul className="friends-list" aria-label={tab === 'incoming' ? 'Danh sách lời mời đã nhận' : 'Danh sách lời mời đã gửi'} aria-busy={currentList?.loading}>
           {requests.map(request => {
             const person = tab === 'incoming' ? request.sender : request.recipient;
-            return <li key={request.id} className="friend-row" aria-label={`Lời mời ${tab === 'incoming' ? 'từ' : 'đến'} ${person.username}`} data-testid="request-row"><div className="friend-person"><PersonAvatar name={person.username} /><div><strong>{person.username}</strong><span>{tab === 'incoming' ? 'Muốn kết bạn với bạn' : 'Đang chờ phản hồi'}</span></div></div><div className="friend-row-actions">{tab === 'incoming' ? <><button type="button" className="friend-chat-button" aria-label={`Chấp nhận lời mời từ ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'accepted', person)}>{busyKey === `accepted:${request.id}` ? 'Đang xử lý…' : 'Chấp nhận'}</button><button type="button" className="secondary-button friend-small-button" aria-label={`Từ chối lời mời từ ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'declined', person)}>Từ chối</button></> : <button type="button" className="secondary-button friend-small-button" aria-label={`Hủy lời mời gửi đến ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'cancelled', person)}>{busyKey === `cancelled:${request.id}` ? 'Đang xử lý…' : 'Hủy lời mời'}</button>}</div></li>;
+            return <li key={request.id} className="friend-row" aria-label={`Lời mời ${tab === 'incoming' ? 'từ' : 'đến'} ${person.username}`} data-testid="request-row"><div className="friend-person"><PersonAvatar name={person.username} /><div><strong><UserNameTag username={person.username} /></strong><span>{tab === 'incoming' ? 'Muốn kết bạn với bạn' : 'Đang chờ phản hồi'}</span></div></div><div className="friend-row-actions">{tab === 'incoming' ? <><button type="button" className="friend-chat-button" aria-label={`Chấp nhận lời mời từ ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'accepted', person)}>{busyKey === `accepted:${request.id}` ? 'Đang xử lý…' : 'Chấp nhận'}</button><button type="button" className="secondary-button friend-small-button" aria-label={`Từ chối lời mời từ ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'declined', person)}>Từ chối</button></> : <button type="button" className="secondary-button friend-small-button" aria-label={`Hủy lời mời gửi đến ${person.username}`} disabled={actionsDisabled} onClick={() => decide(request.id, 'cancelled', person)}>{busyKey === `cancelled:${request.id}` ? 'Đang xử lý…' : 'Hủy lời mời'}</button>}</div></li>;
           })}
         </ul>}
         {!currentList?.loading && !currentList?.error && (tab === 'friends' ? !displayedFriends.length : !requests.length) && <div className="friends-empty"><span><Icon name={tab === 'friends' && filter ? 'search' : 'user'} size={32} /></span><h2>{tab === 'friends' ? filter ? 'Chưa tìm thấy bạn bè' : 'Những kết nối đang chờ bạn' : tab === 'incoming' ? 'Chưa có lời mời mới' : 'Chưa có lời mời đã gửi'}</h2><p>{tab === 'friends' ? filter ? 'Thử tìm bằng một tên khác trong danh sách đã tải.' : 'Tìm bằng username để bắt đầu kết nối với mọi người.' : tab === 'incoming' ? 'Lời mời kết bạn mới sẽ xuất hiện tại đây.' : 'Khi bạn gửi lời mời, trạng thái sẽ xuất hiện tại đây.'}</p>{tab === 'friends' && !filter && <button type="button" className="friend-chat-button" onClick={() => changeTab('find')}>Tìm bạn</button>}</div>}
