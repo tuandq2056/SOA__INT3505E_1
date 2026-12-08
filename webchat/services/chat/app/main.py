@@ -13,6 +13,7 @@ from .postgres import Postgres, relay
 from .read_state import router as read_state_router
 from .security import SocialPermissions, Tokens
 from .socket import Rooms, chat_socket
+from .summary import OllamaSummarizer, router as summary_router
 
 
 @asynccontextmanager
@@ -21,8 +22,14 @@ async def lifespan(app):
     state.tokens = Tokens()
     state.objects = Objects()
     async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=12, command_timeout=5) as pool:
-        async with httpx.AsyncClient(base_url=os.environ["SOCIAL_BASE_URL"], timeout=1.5, trust_env=False) as http:
+        async with (
+            httpx.AsyncClient(base_url=os.environ["SOCIAL_BASE_URL"], timeout=1.5, trust_env=False) as http,
+            httpx.AsyncClient(base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+                              timeout=httpx.Timeout(600, connect=5), trust_env=False) as ollama,
+        ):
             state.permissions = SocialPermissions(http, state.tokens)
+            state.summarizer = OllamaSummarizer(ollama, os.getenv("OLLAMA_MODEL", "qwen3:4b-instruct"),
+                                                int(os.getenv("OLLAMA_NUM_THREADS", "4")))
             state.store = Postgres(pool)
             state.rooms = Rooms()
             state.wake = asyncio.Event()
@@ -46,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(media_router)
     app.include_router(history_router)
     app.include_router(read_state_router)
+    app.include_router(summary_router)
     app.add_api_websocket_route("/ws/v1/chat", chat_socket)
     app.add_api_route("/health/ready", ready, methods=["GET"])
     register_error_handlers(app)

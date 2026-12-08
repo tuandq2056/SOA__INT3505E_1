@@ -27,6 +27,22 @@ class ReadMarker(Base):
     last_read_seq: Mapped[int] = mapped_column(sa.BigInteger)
 
 
+class ConversationVisit(Base):
+    __tablename__ = "conversation_visits"
+    __table_args__ = (
+        sa.UniqueConstraint("conversation_id", "user_id", "visit_id"),
+        sa.Index("conversation_visits_latest", "conversation_id", "user_id", "position"),
+    )
+
+    position: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(always=True), primary_key=True)
+    conversation_id: Mapped[UUID] = mapped_column(sa.ForeignKey("chat.conversation_counter.conversation_id"))
+    user_id: Mapped[UUID]
+    visit_id: Mapped[UUID]
+    last_read_seq: Mapped[int] = mapped_column(sa.BigInteger)
+    latest_seq: Mapped[int] = mapped_column(sa.BigInteger)
+    unread_text_count: Mapped[int] = mapped_column(sa.BigInteger)
+
+
 class Attachment(Base):
     __tablename__ = "attachments"
     __table_args__ = (
@@ -54,6 +70,8 @@ class Attachment(Base):
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
+        sa.Index("messages_text_time", "conversation_id", "created_at", "seq",
+                 postgresql_where=sa.text("content->>'type' = 'text'")),
         sa.UniqueConstraint("conversation_id", "seq"),
         sa.UniqueConstraint("conversation_id", "sender_id", "client_message_id"),
     )

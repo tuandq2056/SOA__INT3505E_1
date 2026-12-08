@@ -16,6 +16,19 @@ class ReadState(Model):
     unread_text_count: int
 
 
+class ConversationVisit(Model):
+    visit_id: UUID
+
+
+class OpenReadState(ReadState):
+    opened_unread_count: int
+
+
+@router.post("/open", response_model=OpenReadState, operation_id="openConversationReadState")
+async def open_conversation(request: Request, conversation_id: UUID, user: ReadMember, visit: ConversationVisit):
+    return await request.app.state.store.open_conversation(conversation_id, user.id, visit.visit_id)
+
+
 class ReadStateUpdate(Model):
     through_seq: int = Field(strict=True, ge=0, le=9007199254740991)
 
