@@ -71,6 +71,11 @@ class GroupCreate(BaseModel):
     member_ids: list[UUID]
 
 
+class GroupMembersAdd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    member_ids: list[UUID]
+
+
 def sort_pair(user_a, user_b):
     if user_a < user_b:
         return user_a, user_b

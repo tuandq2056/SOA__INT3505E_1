@@ -148,3 +148,76 @@ def test_same_key_at_the_same_time_creates_one_group():
     assert codes == [200, 201]
     assert results[0].json()["id"] == results[1].json()["id"]
     assert len(list_conversation_ids(long)) == 1
+
+
+def test_add_friends_to_existing_group_and_enforce_rules():
+    long = new_person()
+    lam = new_person()
+    nam = new_person()
+    minh = new_person()
+    stranger = new_person()
+    make_friends(long, lam)
+    make_friends(long, nam)
+    make_friends(long, minh)
+
+    created = create_group(long, "Nhóm mở rộng", [lam, nam])
+    assert created.status_code == 201
+    group = created.json()
+    group_id = group["id"]
+
+    # Non-member cannot add anyone
+    check_error(
+        httpx.post(
+            f"{API}/conversations/{group_id}/members",
+            json={"member_ids": [minh.id]},
+            headers=stranger.headers,
+        ),
+        404,
+        "CONVERSATION_NOT_FOUND",
+    )
+
+    # Cannot add non-friend
+    check_error(
+        httpx.post(
+            f"{API}/conversations/{group_id}/members",
+            json={"member_ids": [stranger.id]},
+            headers=long.headers,
+        ),
+        403,
+        "FRIENDSHIP_REQUIRED",
+    )
+
+    # Cannot add duplicate or self
+    check_error(
+        httpx.post(
+            f"{API}/conversations/{group_id}/members",
+            json={"member_ids": [minh.id, minh.id]},
+            headers=long.headers,
+        ),
+        422,
+        "INVALID_MEMBERS",
+    )
+    check_error(
+        httpx.post(
+            f"{API}/conversations/{group_id}/members",
+            json={"member_ids": [long.id]},
+            headers=long.headers,
+        ),
+        422,
+        "INVALID_MEMBERS",
+    )
+
+    # Adding friend succeeds and updates member_count
+    added = httpx.post(
+        f"{API}/conversations/{group_id}/members",
+        json={"member_ids": [minh.id]},
+        headers=long.headers,
+    )
+    assert added.status_code == 200
+    updated_group = added.json()
+    assert updated_group["member_count"] == 4
+    assert group_id in list_conversation_ids(minh)
+
+    members_resp = httpx.get(f"{API}/conversations/{group_id}/members", headers=long.headers)
+    assert members_resp.status_code == 200
+    assert {m["id"] for m in members_resp.json()["items"]} == {long.id, lam.id, nam.id, minh.id}
