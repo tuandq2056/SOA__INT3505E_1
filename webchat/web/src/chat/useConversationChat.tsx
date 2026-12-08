@@ -27,6 +27,7 @@ export interface ConversationData {
   uploadError: string;
   ttsEnabled: boolean;
   readState: ReadState | null;
+  peerLastReadSeq: number;
   readSnapshotSeq: number;
   readLoading: boolean;
   readError: string;
@@ -46,14 +47,14 @@ export interface ConversationData {
 const initialData: ConversationData = {
   messages: [], initialized: false, historyLoading: true, historyError: '', hasMore: false, paging: false,
   uploading: false, uploadError: '', ttsEnabled: false,
-  readState: null, readSnapshotSeq: 0, readLoading: true, readError: '', markingRead: false,
+  readState: null, peerLastReadSeq: 0, readSnapshotSeq: 0, readLoading: true, readError: '', markingRead: false,
   visitId: null, openedUnreadCount: 0, unreadBoundarySeq: null, unreadSnapshotSeq: null,
   summary: null, summaryLoading: false, summaryError: '',
   rangeSummary: null, rangeSummaryLoading: false, rangeSummaryError: '',
 };
 
 const initialConnection: ConnectionState = { status: 'connecting', conversationId: null, latestSeq: 0 };
-type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary' | 'rangeSummary' | 'upload';
+type RequestKind = 'history' | 'older' | 'read' | 'receipt' | 'mark' | 'summary' | 'rangeSummary' | 'upload';
 
 function inferUnreadBoundarySeq(
   messages: readonly Message[],
@@ -74,6 +75,27 @@ function inferUnreadBoundarySeq(
   const slice = eligible.slice(0, unreadTextCount);
   const earliestUnread = slice[slice.length - 1];
   return Math.max(0, earliestUnread.seq - 1);
+}
+
+function collectUnreadPeerMessages(
+  record: ConversationData,
+  userId: string,
+): { replayKey: string; messages: Message[] } | null {
+  const liveUnreadCount = record.readState?.unread_text_count ?? 0;
+  if (record.openedUnreadCount <= 0 && liveUnreadCount <= 0) return null;
+  const snapshotMax = record.unreadSnapshotSeq ?? record.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER;
+  const boundarySeq =
+    record.unreadBoundarySeq ??
+    (liveUnreadCount > 0 && record.readState ? record.readState.last_read_seq : null) ??
+    inferUnreadBoundarySeq(record.messages, record.openedUnreadCount, snapshotMax, userId);
+  if (boundarySeq === null) return null;
+  const messages = record.messages
+    .filter(message => message.seq > boundarySeq && message.sender.id !== userId)
+    .sort((a, b) => a.seq - b.seq);
+  if (messages.length === 0) return null;
+  const lastSeq = messages[messages.length - 1].seq;
+  const replayKey = record.visitId ? `${record.visitId}:${lastSeq}` : `${boundarySeq}:${lastSeq}`;
+  return { replayKey, messages };
 }
 
 function createVisitId(): string {
@@ -139,6 +161,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const generation = useRef(0);
   const requests = useRef(new Map<string, AbortController>());
+  const autoReplayedVisits = useRef(new Set<string>());
 
   const update = useCallback((id: string, transform: (previous: ConversationData) => ConversationData) => {
     const previous = dataRef.current[id] ?? {
@@ -249,6 +272,25 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, startRequest, update, updateReadState]);
 
+  const loadPeerReceipt = useCallback(async (id: string) => {
+    if (!accessToken) return;
+    const { controller, key, version } = startRequest('receipt', id);
+    try {
+      const result = await api.getPeerReadReceipt(accessToken, id, controller.signal);
+      if (!controller.signal.aborted && generation.current === version) {
+        update(id, previous =>
+          result.peer_last_read_seq > previous.peerLastReadSeq
+            ? { ...previous, peerLastReadSeq: result.peer_last_read_seq }
+            : previous,
+        );
+      }
+    } catch {
+      // Optional receipt probe: ignore errors cleanly so read-state flow stays resilient.
+    } finally {
+      if (requests.current.get(key) === controller) requests.current.delete(key);
+    }
+  }, [accessToken, startRequest, update]);
+
   const loadHistory = useCallback(async (id: string) => {
     if (!accessToken) return;
     const { controller, key, version } = startRequest('history', id);
@@ -333,7 +375,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
                 Boolean(
                   merged.readState &&
                   previous.readState &&
-                  merged.readState.unread_text_count > previous.readState.unread_text_count,
+                  (merged.readState.unread_text_count > previous.readState.unread_text_count ||
+                    (merged.readState.latest_seq > previous.readState.latest_seq &&
+                      messages.some(item => item.sender.id !== user.id))),
                 );
               const hasUnreadNow = Boolean(merged.readState && merged.readState.unread_text_count > 0);
               const nextBoundarySeq =
@@ -355,6 +399,14 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         onLiveMessage: message => {
           if (generation.current !== version) return;
           playbackController.enqueueMessage(message);
+        },
+        onReadUpdate: event => {
+          if (generation.current !== version || event.readerId === user.id) return;
+          update(event.conversationId, previous =>
+            event.lastReadSeq > previous.peerLastReadSeq
+              ? { ...previous, peerLastReadSeq: event.lastReadSeq }
+              : previous,
+          );
         },
         onState: next => { if (generation.current === version) setConnection(next); },
         onPending: next => { if (generation.current === version) setPending(next); },
@@ -418,8 +470,11 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     } else {
       engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: true });
     }
-    if (switched || !record?.visitId) void openConversation(id);
-  }, [loadHistory, openConversation, update, user]);
+    if (switched || !record?.visitId) {
+      void openConversation(id);
+      void loadPeerReceipt(id);
+    }
+  }, [loadHistory, loadPeerReceipt, openConversation, update, user]);
 
   const deactivate = useCallback((id: string) => {
     if (activeId.current !== id) return;
@@ -435,10 +490,11 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     void loadHistory(id);
     if (activeId.current === id) {
       void openConversation(id);
+      void loadPeerReceipt(id);
     } else {
       void loadReadState(id);
     }
-  }, [loadHistory, loadReadState, openConversation]);
+  }, [loadHistory, loadPeerReceipt, loadReadState, openConversation]);
 
   const loadOlder = useCallback(async (id: string) => {
     const record = dataRef.current[id];
@@ -525,20 +581,16 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       playback.current?.setActiveConversation(id, next);
       if (!next) {
         playback.current?.stopAll();
-      } else if (record) {
-        const liveUnreadCount = record.readState?.unread_text_count ?? 0;
-        if (record.openedUnreadCount > 0 || liveUnreadCount > 0) {
-          const snapshotMax = record.unreadSnapshotSeq ?? record.readState?.latest_seq ?? Number.MAX_SAFE_INTEGER;
-          const boundarySeq =
-            record.unreadBoundarySeq ??
-            (liveUnreadCount > 0 && record.readState ? record.readState.last_read_seq : null) ??
-            inferUnreadBoundarySeq(record.messages, record.openedUnreadCount, snapshotMax, user.id);
-          if (boundarySeq !== null) {
-            const unreadPeerMessages = record.messages
-              .filter(message => message.seq > boundarySeq && message.sender.id !== user.id)
-              .sort((a, b) => a.seq - b.seq);
-            playback.current?.enqueueUnreadMessages(unreadPeerMessages);
+        for (const key of [...autoReplayedVisits.current]) {
+          if (key.startsWith(`${id}:`)) {
+            autoReplayedVisits.current.delete(key);
           }
+        }
+      } else if (record) {
+        const collected = collectUnreadPeerMessages(record, user.id);
+        if (collected) {
+          autoReplayedVisits.current.add(`${id}:${collected.replayKey}`);
+          playback.current?.enqueueUnreadMessages(collected.messages);
         }
       }
     }
@@ -658,6 +710,20 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   const activeRecord = activeConversationId ? conversations[activeConversationId] : undefined;
+  useEffect(() => {
+    const id = activeConversationId;
+    if (!id || !activeRecord || !user) return;
+    if (!activeRecord.ttsEnabled || !activeRecord.initialized || activeRecord.historyLoading || activeRecord.readLoading) {
+      return;
+    }
+    const collected = collectUnreadPeerMessages(activeRecord, user.id);
+    if (!collected) return;
+    const visitKey = `${id}:${collected.replayKey}`;
+    if (autoReplayedVisits.current.has(visitKey)) return;
+    autoReplayedVisits.current.add(visitKey);
+    playback.current?.enqueueUnreadMessages(collected.messages);
+  }, [activeConversationId, activeRecord, user]);
+
   useEffect(() => {
     const id = activeConversationId;
     if (!id || !activeRecord) return;

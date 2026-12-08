@@ -355,6 +355,11 @@
   padding-left: 42px;
 }
 
+.message-receipt-read {
+  color: var(--blue);
+  font-weight: 550;
+}
+
 .chat-pending-list {
   margin-top: 12px;
 }

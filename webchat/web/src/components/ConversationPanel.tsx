@@ -409,6 +409,7 @@ export function ConversationPanel({
     retryMessage,
     reconnect,
     readState,
+    peerLastReadSeq,
     readLoading,
     readError,
     openedUnreadCount,
@@ -1674,17 +1675,22 @@ export function ConversationPanel({
                       </div>
                     </div>
                   </div>
-                  {isLatestMessage && (
-                    <div
-                      className={`message-receipt ${
-                        own ? 'message-receipt-own' : 'message-receipt-received'
-                      }`}
-                      data-testid="message-receipt"
-                    >
-                      <Icon name="check" size={13} />
-                      <span>Đã nhận</span>
-                    </div>
-                  )}
+                  {isLatestMessage && (() => {
+                    const isReceiptRead = own
+                      ? peerLastReadSeq >= message.seq
+                      : Boolean(readState && readState.last_read_seq >= message.seq);
+                    return (
+                      <div
+                        className={`message-receipt ${
+                          own ? 'message-receipt-own' : 'message-receipt-received'
+                        } ${isReceiptRead ? 'message-receipt-read' : ''}`}
+                        data-testid="message-receipt"
+                      >
+                        <Icon name={isReceiptRead ? 'doubleCheck' : 'check'} size={13} />
+                        <span>{isReceiptRead ? 'Đã đọc' : 'Đã nhận'}</span>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
