@@ -286,7 +286,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
   });
 
   test('3-person group chat, Vietnamese diacritic search, file & voice-recorder audio attachments, and TTS with room-switch stop (Week 15)', async ({ browser, request }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     const gateway = process.env.WEBCHAT_LIVE_GATEWAY_URL!.trim().replace(/\/+$/, '');
     const suffix = `${Date.now().toString().slice(-5)}_${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`;
     const userA = `w15_a_${suffix}`;
@@ -684,7 +684,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await convPanelA.getByTestId('toggle-ai-summary').click();
       await expect(convPanelA.getByTestId('ai-summary-panel')).toBeVisible();
       await convPanelA.getByTestId('submit-ai-summary').click();
-      await expect(convPanelA.getByTestId('ai-summary-result')).toBeVisible({ timeout: 150_000 });
+      await expect(convPanelA.getByTestId('ai-summary-result')).toBeVisible({ timeout: 240_000 });
       await expect(convPanelA.getByTestId('ai-summary-result')).toContainText('tin nhắn văn bản');
     } finally {
       await ctxA.close();
