@@ -383,6 +383,7 @@ test('clicking unread section summarizes unread messages and enabling auto-read 
 
   const unreadDivider = page.getByTestId('unread-divider');
   await expect(unreadDivider).toBeVisible();
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
   await expect(unreadDivider).toContainText('Đoạn chưa đọc (1 tin)');
   await unreadDivider.click();
 
@@ -399,6 +400,8 @@ test('clicking unread section summarizes unread messages and enabling auto-read 
   await input.fill('Tin mới của bản thân');
   await input.press('Enter');
   await expect(page.getByTestId('message')).toHaveCount(4);
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(unreadDivider).toBeHidden();
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
     'Tin chưa đọc',
@@ -460,4 +463,28 @@ test('transitions receipt from Đã nhận to Đã đọc on peer read and auto-
 
   server.markPeerRead(13);
   await expect(page.getByTestId('message-receipt')).toContainText('Đã đọc');
+});
+
+test('clears unread highlight border when dismissing summary or leaving and reopening conversation', async ({ page }) => {
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
+  await expect(page.getByTestId('unread-divider')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+  await page.getByRole('button', { name: 'Tin nhắn', exact: true }).click();
+  await page.locator('.conversation-item', { hasText: 'lam' }).click();
+  await expect(page.getByText('Đã kết nối', { exact: true })).toBeVisible();
+  await expect.poll(() => server.openVisits.size).toBe(2);
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(page.getByTestId('unread-divider')).toBeHidden();
+
+  server.receive('Tin mới lần 2');
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(1);
+  await page.getByTestId('unread-divider').click();
+  await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Đóng bản tóm tắt', exact: true }).click();
+  await expect(page.locator('.message-row.message-unread')).toHaveCount(0);
+  await expect(page.getByTestId('unread-divider')).toBeHidden();
 });
