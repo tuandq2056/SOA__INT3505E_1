@@ -138,6 +138,7 @@ export interface ChatRuntime {
   retryMessage: (id: string) => void;
   reconnect: () => void;
   markRead: (id: string) => void;
+  dismissUnread: (id: string) => void;
   summarizeUnread: (id: string) => void;
   summarizeRange: (id: string, range: SummaryRange) => Promise<void>;
   cancelRangeSummary: (id: string) => void;
@@ -161,7 +162,16 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const generation = useRef(0);
   const requests = useRef(new Map<string, AbortController>());
+  const leaveTimers = useRef(new Map<string, number>());
   const autoReplayedVisits = useRef(new Set<string>());
+
+  useEffect(() => {
+    const timers = leaveTimers.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   const update = useCallback((id: string, transform: (previous: ConversationData) => ConversationData) => {
     const previous = dataRef.current[id] ?? {
@@ -171,6 +181,32 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     dataRef.current = { ...dataRef.current, [id]: transform(previous) };
     setConversations(dataRef.current);
   }, [user?.id]);
+
+  const clearUnreadVisit = useCallback((id: string, options?: { clearSummary?: boolean }) => {
+    update(id, previous => {
+      const clearSummary = Boolean(options?.clearSummary);
+      const stillUnread = Boolean(previous.readState && previous.readState.unread_text_count > 0);
+      const nextBoundarySeq = stillUnread ? previous.readState!.last_read_seq : null;
+      const summaryUnchanged = !clearSummary || (previous.summary === null && previous.summaryError === '');
+      if (
+        previous.visitId === null &&
+        previous.openedUnreadCount === 0 &&
+        previous.unreadSnapshotSeq === null &&
+        previous.unreadBoundarySeq === nextBoundarySeq &&
+        summaryUnchanged
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        visitId: null,
+        openedUnreadCount: 0,
+        unreadBoundarySeq: nextBoundarySeq,
+        unreadSnapshotSeq: null,
+        ...(clearSummary ? { summary: null, summaryError: '' } : {}),
+      };
+    });
+  }, [update]);
 
   const startRequest = useCallback((kind: RequestKind, id: string) => {
     const key = `${kind}:${id}`;
@@ -235,6 +271,15 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       const result = await api.openConversationReadState(accessToken, id, visitId, controller.signal);
       if (!controller.signal.aborted && generation.current === version) {
         update(id, previous => {
+          if (activeId.current !== id) {
+            return {
+              ...previous,
+              visitId: null,
+              openedUnreadCount: 0,
+              unreadBoundarySeq: result.unread_text_count > 0 ? result.last_read_seq : null,
+              unreadSnapshotSeq: null,
+            };
+          }
           const openedCount = result.opened_unread_count;
           let boundarySeq: number | null = null;
           let snapshotSeq: number | null = null;
@@ -453,6 +498,11 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   }, [loadHistory, loadReadState]);
 
   const activate = useCallback((id: string) => {
+    const pendingLeave = leaveTimers.current.get(id);
+    if (pendingLeave !== undefined) {
+      window.clearTimeout(pendingLeave);
+      leaveTimers.current.delete(id);
+    }
     const switched = activeId.current !== id;
     if (switched) {
       setProtocolError('');
@@ -483,7 +533,17 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     playback.current?.setActiveConversation(null, false);
     playback.current?.stopAll();
     engine.current?.setActiveConversation(null);
-  }, []);
+    const existing = leaveTimers.current.get(id);
+    if (existing !== undefined) window.clearTimeout(existing);
+    // Defer clearing so React StrictMode cleanup/remount keeps the active visit intact while real room switches clear it.
+    const timer = window.setTimeout(() => {
+      leaveTimers.current.delete(id);
+      if (activeId.current !== id) {
+        clearUnreadVisit(id, { clearSummary: true });
+      }
+    }, 0);
+    leaveTimers.current.set(id, timer);
+  }, [clearUnreadVisit]);
 
   const reload = useCallback((id: string) => {
     setProtocolError('');
@@ -522,13 +582,14 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     if (!text.trim() || [...text].length > 4000 || !engine.current || !dataRef.current[id]?.initialized || connection.status !== 'connected' || connection.conversationId !== id) return false;
     try {
       engine.current.send(id, text);
+      clearUnreadVisit(id);
       setProtocolError('');
       return true;
     } catch (cause) {
       setProtocolError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.');
       return false;
     }
-  }, [connection.status, connection.conversationId]);
+  }, [clearUnreadVisit, connection.status, connection.conversationId]);
 
   const sendAttachment = useCallback(async (
     id: string,
@@ -549,6 +610,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         return false;
       }
       engine.current.sendAttachment(id, uploaded);
+      clearUnreadVisit(id);
       setProtocolError('');
       return true;
     } catch (cause) {
@@ -637,6 +699,10 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       if (requests.current.get(key) === controller) requests.current.delete(key);
     }
   }, [accessToken, startRequest, update, updateReadState]);
+
+  const dismissUnread = useCallback((id: string) => {
+    clearUnreadVisit(id, { clearSummary: true });
+  }, [clearUnreadVisit]);
 
   const summarizeUnread = useCallback(async (id: string) => {
     const record = dataRef.current[id];
@@ -755,9 +821,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const value = useMemo<ChatRuntime>(() => ({
     conversations, connection: { ...connection, error: protocolError || connection.error }, pending,
     ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError,
-    toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread,
+    toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, dismissUnread, summarizeUnread,
     summarizeRange, cancelRangeSummary, clearRangeSummary,
-  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread, summarizeRange, cancelRangeSummary, clearRangeSummary]);
+  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, dismissUnread, summarizeUnread, summarizeRange, cancelRangeSummary, clearRangeSummary]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
@@ -805,7 +871,7 @@ export function useConversationChat(conversation: Conversation) {
     stopAllPlayback: runtime.stopAllPlayback,
     registerAudioElement: runtime.registerAudioElement,
     retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,
-    markRead: () => { void runtime.markRead(id); }, summarizeUnread: () => { void runtime.summarizeUnread(id); },
+    markRead: () => { void runtime.markRead(id); }, dismissUnread: () => runtime.dismissUnread(id), summarizeUnread: () => { void runtime.summarizeUnread(id); },
     summarizeRange: summarizeRangeForConversation,
     cancelRangeSummary: cancelRangeSummaryForConversation,
     clearRangeSummary: clearRangeSummaryForConversation,

@@ -417,6 +417,7 @@ export function ConversationPanel({
     summary,
     summaryLoading,
     summaryError,
+    dismissUnread,
     summarizeUnread,
     rangeSummary,
     rangeSummaryLoading,
@@ -1542,7 +1543,10 @@ export function ConversationPanel({
                   type="button"
                   className="icon-button chat-summary-close"
                   aria-label="Đóng bản tóm tắt"
-                  onClick={() => setSummaryDismissed(true)}
+                  onClick={() => {
+                    setSummaryDismissed(true);
+                    dismissUnread();
+                  }}
                 >
                   <Icon name="close" size={16} />
                 </button>
