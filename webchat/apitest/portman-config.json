@@ -5,18 +5,32 @@
     "collectionVariables": {
       "e2e_user_a_username": "",
       "e2e_user_b_username": "",
+      "e2e_user_c_username": "",
+      "e2e_user_d_username": "",
       "e2e_user_a_id": "",
       "e2e_user_b_id": "",
+      "e2e_user_c_id": "",
+      "e2e_user_d_id": "",
       "e2e_user_a_token": "",
       "e2e_user_a_refresh": "",
       "e2e_user_a_refresh_v2": "",
       "e2e_user_b_token": "",
       "e2e_user_b_refresh": "",
+      "e2e_user_c_token": "",
+      "e2e_user_d_token": "",
       "e2e_friend_req_id": "",
-      "e2e_room_id": ""
+      "e2e_friend_req_ac_id": "",
+      "e2e_friend_req_ad_id": "",
+      "e2e_room_id": "",
+      "e2e_group_id": "",
+      "e2e_group_idem_key": "",
+      "e2e_visit_id": ""
     },
     "collectionPreRequestScripts": [
-      "if (!pm.collectionVariables.get('e2e_run_tag')) { pm.collectionVariables.set('e2e_run_tag', Date.now().toString(36).slice(-5) + Math.floor(Math.random()*900+100)); }"
+      "if (!pm.collectionVariables.get('e2e_run_tag')) { pm.collectionVariables.set('e2e_run_tag', Date.now().toString(36).slice(-5) + Math.floor(Math.random()*900+100)); }",
+      "function uuidv4() { return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x'?r:(r&0x3|0x8)).toString(16); }); }",
+      "if (!pm.collectionVariables.get('e2e_group_idem_key')) { pm.collectionVariables.set('e2e_group_idem_key', uuidv4()); }",
+      "if (!pm.collectionVariables.get('e2e_visit_id')) { pm.collectionVariables.set('e2e_visit_id', uuidv4()); }"
     ],
     "orderOfFolders": [
       "Integration Tests",
@@ -133,10 +147,18 @@
           "listFriends",
           "putDirectConversation",
           "createGroupConversation",
+          "addGroupMembers",
+          "getConversation",
+          "listConversationMembers",
           "listConversations",
           "listMessages",
+          "searchMessages",
+          "openConversationReadState",
           "getReadState",
-          "putReadState"
+          "putReadState",
+          "createConversationSummary",
+          "createUnreadSummary",
+          "synthesizeSpeech"
         ],
         "variations": [
           {
@@ -186,6 +208,7 @@
           "revokeTokens",
           "createFriendRequest",
           "createGroupConversation",
+          "addGroupMembers",
           "putReadState"
         ],
         "variations": [
@@ -331,6 +354,116 @@
                     }
                   ]
                 }
+              },
+              {
+                "name": "02b Register User C",
+                "operationPreRequestScripts": [
+                  {
+                    "scripts": [
+                      "const tag = pm.collectionVariables.get('e2e_run_tag');",
+                      "pm.collectionVariables.set('e2e_user_c_username', 'pm_c_' + tag);"
+                    ]
+                  }
+                ],
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_c_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "display_name",
+                        "value": "Minh Nghĩa",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_c_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "02c Register User D",
+                "operationPreRequestScripts": [
+                  {
+                    "scripts": [
+                      "const tag = pm.collectionVariables.get('e2e_run_tag');",
+                      "pm.collectionVariables.set('e2e_user_d_username', 'pm_d_' + tag);"
+                    ]
+                  }
+                ],
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_d_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "display_name",
+                        "value": "Anh Tuấn",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_d_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -411,6 +544,90 @@
                       {
                         "name": "e2e_user_b_refresh",
                         "responseBodyProp": "refresh_token"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "04b Login User C",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_c_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_c_token",
+                        "responseBodyProp": "access_token"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "04c Login User D",
+                "overwrites": [
+                  {
+                    "overwriteRequestBody": [
+                      {
+                        "key": "username",
+                        "value": "{{e2e_user_d_username}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "password",
+                        "value": "PortmanPass123!",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_user_d_token",
+                        "responseBodyProp": "access_token"
                       }
                     ]
                   }
@@ -509,6 +726,106 @@
                         "  const data = pm.response.json();",
                         "  pm.expect(data.auth_provider).to.eql('local');",
                         "  pm.expect(data.created_at).to.be.a('string');",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "updateMeV2",
+            "variations": [
+              {
+                "name": "06b Update User A Display Name (PATCH /v2/users/me)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "display_name",
+                        "value": "Hoàng Long",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('User A display_name updated while id & username unchanged', function () {",
+                        "  const data = pm.response.json();",
+                        "  pm.expect(data.id).to.eql(pm.collectionVariables.get('e2e_user_a_id'));",
+                        "  pm.expect(data.username).to.eql(pm.collectionVariables.get('e2e_user_a_username'));",
+                        "  pm.expect(data.display_name).to.eql('Hoàng Long');",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "06c Update User B Display Name (Duplicate Allowed)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "display_name",
+                        "value": "Hoàng Long",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('User B shares display_name with unique id & username', function () {",
+                        "  const data = pm.response.json();",
+                        "  pm.expect(data.id).to.eql(pm.collectionVariables.get('e2e_user_b_id'));",
+                        "  pm.expect(data.id).to.not.eql(pm.collectionVariables.get('e2e_user_a_id'));",
+                        "  pm.expect(data.username).to.eql(pm.collectionVariables.get('e2e_user_b_username'));",
+                        "  pm.expect(data.display_name).to.eql('Hoàng Long');",
                         "});"
                       ],
                       "append": true
@@ -663,6 +980,196 @@
             ]
           },
           {
+            "openApiOperationId": "createFriendRequest",
+            "variations": [
+              {
+                "name": "09b User A Sends Friend Request to User C",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "recipient_id",
+                        "value": "{{e2e_user_c_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_friend_req_ac_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "decideFriendRequest",
+            "variations": [
+              {
+                "name": "09c User C Accepts Friend Request",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_c_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "request_id",
+                        "value": "{{e2e_friend_req_ac_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "status",
+                        "value": "accepted",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createFriendRequest",
+            "variations": [
+              {
+                "name": "09d User A Sends Friend Request to User D",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "recipient_id",
+                        "value": "{{e2e_user_d_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_friend_req_ad_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "decideFriendRequest",
+            "variations": [
+              {
+                "name": "09e User D Accepts Friend Request",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_d_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "request_id",
+                        "value": "{{e2e_friend_req_ad_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "status",
+                        "value": "accepted",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
             "openApiOperationId": "putDirectConversation",
             "variations": [
               {
@@ -704,6 +1211,185 @@
                       "schemaValidation": {
                         "enabled": true
                       }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createGroupConversation",
+            "variations": [
+              {
+                "name": "10b Create Group Conversation (A+B+C)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "Idempotency-Key",
+                        "value": "{{e2e_group_idem_key}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "name",
+                        "value": "Nhóm E2E {{e2e_run_tag}}",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "member_ids",
+                        "value": [
+                          "{{e2e_user_b_id}}",
+                          "{{e2e_user_c_id}}"
+                        ],
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "assignVariables": [
+                  {
+                    "collectionVariables": [
+                      {
+                        "name": "e2e_group_id",
+                        "responseBodyProp": "id"
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 201
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Group created with 3 members', function () {",
+                        "  pm.expect(pm.response.json().member_count).to.eql(3);",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "addGroupMembers",
+            "variations": [
+              {
+                "name": "10c Add User D to Group Conversation",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_group_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "member_ids",
+                        "value": [
+                          "{{e2e_user_d_id}}"
+                        ],
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Group member_count increments to 4', function () {",
+                        "  pm.expect(pm.response.json().member_count).to.eql(4);",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "listConversationMembers",
+            "variations": [
+              {
+                "name": "10d List Group Members (4 members)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_group_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Group lists all 4 members', function () {",
+                        "  pm.expect(pm.response.json().items.length).to.eql(4);",
+                        "});"
+                      ],
+                      "append": true
                     }
                   ]
                 }
@@ -782,6 +1468,215 @@
                       "schemaValidation": {
                         "enabled": true
                       }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "openConversationReadState",
+            "variations": [
+              {
+                "name": "12b Open Read State (Visit Tracking)",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "visit_id",
+                        "value": "{{e2e_visit_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "searchMessages",
+            "variations": [
+              {
+                "name": "12c Search Messages in Room",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestQueryParams": [
+                      {
+                        "key": "q",
+                        "value": "chao",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createUnreadSummary",
+            "variations": [
+              {
+                "name": "12d Unread Summary on Empty Room",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_b_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "visit_id",
+                        "value": "{{e2e_visit_id}}",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Unread summary returns empty status when no unread messages', function () {",
+                        "  pm.expect(pm.response.json().status).to.eql('empty');",
+                        "});"
+                      ],
+                      "append": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "openApiOperationId": "createConversationSummary",
+            "variations": [
+              {
+                "name": "12e Range Summary on Empty Window",
+                "overwrites": [
+                  {
+                    "overwriteRequestHeaders": [
+                      {
+                        "key": "Authorization",
+                        "value": "Bearer {{e2e_user_a_token}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestPathVariables": [
+                      {
+                        "key": "conversation_id",
+                        "value": "{{e2e_room_id}}",
+                        "overwrite": true
+                      }
+                    ],
+                    "overwriteRequestBody": [
+                      {
+                        "key": "start_at",
+                        "value": "2026-04-01T00:00:00Z",
+                        "overwrite": true
+                      },
+                      {
+                        "key": "end_before",
+                        "value": "2026-04-01T01:00:00Z",
+                        "overwrite": true
+                      }
+                    ]
+                  }
+                ],
+                "tests": {
+                  "contractTests": [
+                    {
+                      "statusCode": {
+                        "enabled": true,
+                        "code": 200
+                      },
+                      "schemaValidation": {
+                        "enabled": true
+                      }
+                    }
+                  ],
+                  "extendTests": [
+                    {
+                      "tests": [
+                        "pm.test('Range summary returns empty status for empty range', function () {",
+                        "  pm.expect(pm.response.json().status).to.eql('empty');",
+                        "});"
+                      ],
+                      "append": true
                     }
                   ]
                 }
