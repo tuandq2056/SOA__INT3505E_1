@@ -8,8 +8,8 @@ info:
   license:
     name: Course project - internal use
   description: |
-    REST contract for the WebChat course project (Service-Oriented Architecture, week 12 design
-    review). This file is the source of truth for the wire format of the REST API. WebSocket events
+    REST contract for the WebChat MVP (Service-Oriented Architecture).
+    This file is the source of truth for the wire format of the REST API. WebSocket events
     on `/ws/v1/chat` are described separately in `asyncapi.yaml` in the same folder.
 
     Conventions: JSON UTF-8, `snake_case`, UUID ids, RFC 3339 UTC timestamps ending in `Z`. Browser
@@ -1385,6 +1385,72 @@ paths:
         '503':
           $ref: '#/components/responses/ChatServiceUnavailable'
 
+  /api/v1/conversations/{conversation_id}/read-state/receipt:
+    get:
+      tags: [Chat]
+      operationId: getPeerReadReceipt
+      summary: Get the highest read marker among other members
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Zero if nobody else has marked the conversation as read.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [peer_last_read_seq]
+                properties:
+                  peer_last_read_seq: { type: integer, minimum: 0 }
+              example: { peer_last_read_seq: 12 }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: CONVERSATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/ChatServiceUnavailable'
+
+  /api/v1/tts:
+    post:
+      tags: [Chat]
+      operationId: synthesizeSpeech
+      summary: Synthesize a spoken version of text using Azure Speech
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 2000, pattern: '\S' }
+                voice: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+            example: { text: 'Cuộc họp bắt đầu lúc chín giờ.' }
+      responses:
+        '200':
+          description: MP3 audio for immediate playback.
+          content:
+            audio/mpeg:
+              schema: { type: string, format: binary }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: TTS_UNAVAILABLE when speech is unconfigured or the provider fails.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/conversations/{conversation_id}/summary:
     post:
       tags: [Chat]
@@ -1811,6 +1877,7 @@ components:
         - INVALID_RANGE
         - READ_AHEAD
         - SUMMARY_UNAVAILABLE
+        - TTS_UNAVAILABLE
         - SOCIAL_UNAVAILABLE
         - CHAT_UNAVAILABLE
         - INTERNAL_ERROR

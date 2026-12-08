@@ -441,6 +441,17 @@ channels:
                 description: >-
                   true when the same client_message_id and content were already
                   stored.
+      readStateUpdated:
+        name: read_state.updated
+        payload:
+          type: object
+          additionalProperties: false
+          required: [type, conversation_id, reader_id, last_read_seq]
+          properties:
+            type: { type: string, const: read_state.updated }
+            conversation_id: { type: string, format: uuid }
+            reader_id: { type: string, format: uuid }
+            last_read_seq: { type: integer, minimum: 1 }
       messageCreated:
         name: message.created
         payload:
@@ -666,6 +677,7 @@ channels:
                 - INVALID_RANGE
                 - READ_AHEAD
                 - SUMMARY_UNAVAILABLE
+                - TTS_UNAVAILABLE
                 - SOCIAL_UNAVAILABLE
                 - CHAT_UNAVAILABLE
                 - INTERNAL_ERROR
@@ -758,6 +770,12 @@ operations:
       room.
     messages:
       - $ref: '#/channels/chat/messages/messageCreated'
+  receiveReadStateUpdated:
+    action: receive
+    channel: { $ref: '#/channels/chat' }
+    summary: A member's read marker after opening or marking the conversation as read.
+    messages:
+      - $ref: '#/channels/chat/messages/readStateUpdated'
   receiveError:
     action: receive
     channel:
@@ -1161,6 +1179,17 @@ components:
               description: >-
                 true when the same client_message_id and content were already
                 stored.
+    readStateUpdated:
+      name: read_state.updated
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, conversation_id, reader_id, last_read_seq]
+        properties:
+          type: { type: string, const: read_state.updated }
+          conversation_id: { type: string, format: uuid }
+          reader_id: { type: string, format: uuid }
+          last_read_seq: { type: integer, minimum: 1 }
     messageCreated:
       name: message.created
       payload:
@@ -1386,6 +1415,7 @@ components:
               - INVALID_RANGE
               - READ_AHEAD
               - SUMMARY_UNAVAILABLE
+              - TTS_UNAVAILABLE
               - SOCIAL_UNAVAILABLE
               - CHAT_UNAVAILABLE
               - INTERNAL_ERROR

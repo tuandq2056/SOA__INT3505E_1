@@ -47,6 +47,7 @@ channels:
       messageSend: { $ref: '#/components/messages/messageSend' }
       messageAck: { $ref: '#/components/messages/messageAck' }
       messageCreated: { $ref: '#/components/messages/messageCreated' }
+      readStateUpdated: { $ref: '#/components/messages/readStateUpdated' }
       error: { $ref: '#/components/messages/error' }
 
 operations:
@@ -101,6 +102,12 @@ operations:
     summary: Chat → Web. A committed message, pushed to every socket subscribed to the room.
     messages:
       - $ref: '#/channels/chat/messages/messageCreated'
+  receiveReadStateUpdated:
+    action: receive
+    channel: { $ref: '#/channels/chat' }
+    summary: A member's read marker after opening or marking the conversation as read.
+    messages:
+      - $ref: '#/channels/chat/messages/readStateUpdated'
   receiveError:
     action: receive
     channel: { $ref: '#/channels/chat' }
@@ -236,6 +243,18 @@ components:
           properties:
             type: { type: string, const: message.created }
             message: { $ref: './openapi.yaml#/components/schemas/Message' }
+
+    readStateUpdated:
+      name: read_state.updated
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, conversation_id, reader_id, last_read_seq]
+        properties:
+          type: { type: string, const: read_state.updated }
+          conversation_id: { type: string, format: uuid }
+          reader_id: { type: string, format: uuid }
+          last_read_seq: { type: integer, minimum: 1 }
 
     error:
       name: error

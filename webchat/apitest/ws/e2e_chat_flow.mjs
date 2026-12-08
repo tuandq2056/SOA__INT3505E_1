@@ -101,7 +101,7 @@ async function authAndSubscribe(token, roomId) {
 }
 
 async function main() {
-  const tag = Date.now().toString().slice(-6);
+  const tag = randomUUID().replaceAll("-", "").slice(0, 16);
   const users = {
     a: { username: `e2e_a_${tag}`, password: "password123" },
     b: { username: `e2e_b_${tag}`, password: "password123" },
@@ -242,6 +242,21 @@ async function main() {
   assert.equal(rsBefore.status, 200);
   assert.equal(rsBefore.json.unread_text_count, 15);
 
+  // The review profile exercises the deployed model before advancing the reader's marker.
+  const summaryPath = `/api/v1/conversations/${roomId}/unread-summary`;
+  const verifySummary = process.env.CHECK_UNREAD_SUMMARY === "1";
+  if (verifySummary) {
+    const summary = await rest("POST", summaryPath, { token: users.b.token });
+    assert.equal(summary.status, 200, JSON.stringify(summary.json));
+    assert.equal(summary.json.status, "ready");
+    assert.ok(summary.json.summary.trim());
+    assert.equal(summary.json.source_count, 15);
+    assert.equal(summary.json.source_from_seq, 1);
+    assert.equal(summary.json.source_to_seq, 15);
+    const unchanged = await rest("GET", `/api/v1/conversations/${roomId}/read-state`, { token: users.b.token });
+    assert.deepEqual(unchanged.json, rsBefore.json);
+  }
+
   const rsAfter = await rest("PUT", `/api/v1/conversations/${roomId}/read-state`, {
     token: users.b.token,
     body: { through_seq: 15 },
@@ -249,6 +264,14 @@ async function main() {
   assert.equal(rsAfter.status, 200);
   assert.equal(rsAfter.json.last_read_seq, 15);
   assert.equal(rsAfter.json.unread_text_count, 0);
+  if (verifySummary) {
+    const empty = await rest("POST", summaryPath, { token: users.b.token });
+    assert.equal(empty.status, 200);
+    assert.equal(empty.json.status, "empty");
+    assert.equal(empty.json.source_count, 0);
+    assert.equal(empty.json.summary, null);
+    console.log("Unread summary OK: ready (15 sources, seq 1..15), marker preserved, empty after read");
+  }
   console.log("[5/5] Read-state (unread_text_count 15 -> 0) OK");
   console.log("=== ALL E2E CHECKS PASSED ===");
 }
