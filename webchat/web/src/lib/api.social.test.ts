@@ -1,11 +1,27 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { api, apiBaseUrl, ApiError, setUnauthorizedHandler, type FriendRequestDecision } from './api'
+import {
+  api,
+  apiBaseUrl,
+  ApiError,
+  setUnauthorizedHandler,
+  type FriendRequestDecision,
+  type GroupConversation,
+} from './api'
 
 const long = { id: 'a1000000-0000-4000-8000-000000000001', username: 'long' }
 const lam = { id: 'a1000000-0000-4000-8000-000000000002', username: 'lam' }
+const minh = { id: 'a1000000-0000-4000-8000-000000000003', username: 'minh' }
 const pending = {
   id: 'f1000000-0000-4000-8000-000000000001',
   sender: long, recipient: lam, status: 'pending', created_at: '2026-11-26T02:00:00Z',
+}
+const groupConversation: GroupConversation = {
+  id: 'g1000000-0000-4000-8000-000000000001',
+  type: 'group',
+  name: 'Nhóm Đồ Án',
+  created_by: long,
+  member_count: 3,
+  created_at: '2026-12-01T08:00:00Z',
 }
 
 function jsonResponse(value: unknown, status = 200) {
@@ -175,5 +191,83 @@ describe('Social API contract', () => {
       expect(options.headers.Prefer).toBeUndefined()
       expect(options.headers.Authorization).toBe('Bearer token')
     }
+  })
+
+  it.each([201, 200])('creates or replays a group conversation (HTTP %s) with Idempotency-Key and JSON body', async (status) => {
+    const fetch = vi.fn().mockResolvedValue(jsonResponse(groupConversation, status))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+    const input = { name: 'Nhóm Đồ Án', member_ids: [lam.id, minh.id] }
+    await expect(api.createGroupConversation('token', input, 'idem-group-1', controller.signal)).resolves.toEqual(groupConversation)
+    expect(fetch).toHaveBeenCalledWith(`${apiBaseUrl}/api/v1/conversations/groups`, expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token',
+        'Idempotency-Key': 'idem-group-1',
+      },
+    }))
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
+  })
+
+  it('surfaces 409 IDEMPOTENCY_CONFLICT and 422 INVALID_MEMBERS on group creation', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      request_id: 'req-409',
+      error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Conflict' },
+    }, 409)))
+    await expect(
+      api.createGroupConversation('token', { name: 'Nhóm A', member_ids: [lam.id, minh.id] }, 'idem-1'),
+    ).rejects.toMatchObject({
+      code: 'IDEMPOTENCY_CONFLICT',
+      status: 409,
+      requestId: 'req-409',
+      message: 'Yêu cầu lặp lại không khớp dữ liệu ban đầu.',
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      request_id: 'req-422',
+      error: { code: 'INVALID_MEMBERS', message: 'Invalid members' },
+    }, 422)))
+    await expect(
+      api.createGroupConversation('token', { name: 'Nhóm A', member_ids: [lam.id] }, 'idem-2'),
+    ).rejects.toMatchObject({
+      code: 'INVALID_MEMBERS',
+      status: 422,
+      requestId: 'req-422',
+      message: 'Danh sách thành viên chưa hợp lệ (cần chọn ít nhất 2 người bạn).',
+    })
+  })
+
+  it('fetches a conversation by ID with URL encoding and cancellation signal', async () => {
+    const fetch = vi.fn().mockResolvedValue(jsonResponse(groupConversation))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+    await expect(api.getConversation('token', 'group /1', controller.signal)).resolves.toEqual(groupConversation)
+    expect(fetch).toHaveBeenCalledWith(`${apiBaseUrl}/api/v1/conversations/group%20%2F1`, expect.objectContaining({
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json', Authorization: 'Bearer token' },
+    }))
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
+  })
+
+  it('lists conversation members with cursor, limit, URL encoding, and cancellation signal', async () => {
+    const membersPage = { items: [long, lam, minh], next_cursor: 'cursor-2' }
+    const fetch = vi.fn().mockResolvedValue(jsonResponse(membersPage))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+    await expect(
+      api.listConversationMembers('token', 'group /1', { cursor: 'opaque+/=', limit: 25, signal: controller.signal }),
+    ).resolves.toEqual(membersPage)
+    const [url, options] = fetch.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/api/v1/conversations/group%20%2F1/members')
+    expect([...new URL(url).searchParams]).toEqual([['cursor', 'opaque+/='], ['limit', '25']])
+    expect(options.method).toBe('GET')
+    expect(options.signal).toBe(controller.signal)
+    expect(options.headers).toEqual({ Accept: 'application/json', Authorization: 'Bearer token' })
+    expect(options.headers.Prefer).toBeUndefined()
   })
 })

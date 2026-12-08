@@ -56,6 +56,11 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
 - Mục **Bạn bè** trên thanh điều hướng: danh sách bạn bè có phân trang, lọc theo tên trong các trang đã tải, tìm người dùng theo username chính xác qua `GET /api/v1/users/by-username/{username}`.
 - Gửi lời mời kết bạn; xem lời mời đã nhận/đã gửi; chấp nhận, từ chối và hủy lời mời theo quyền của người gửi/người nhận. Xử lý lời mời ngược chiều qua `error.related_id`.
 - Bỏ kết bạn qua `DELETE /api/v1/friends/{friend_id}` và mở hội thoại riêng qua `PUT /api/v1/conversations/direct/{friend_id}`.
+- Tạo nhóm trò chuyện (`POST /api/v1/conversations/groups` với `Idempotency-Key`, 2–49 bạn bè) và xem chi tiết nhóm/danh sách thành viên có phân trang (`GET /api/v1/conversations/{id}`, `GET /api/v1/conversations/{id}/members`).
+- Tìm kiếm tin nhắn văn bản tiếng Việt trong cuộc trò chuyện (`GET /api/v1/conversations/{id}/messages/search`), giữ nguyên dấu tiếng Việt, hỗ trợ phân trang `before_seq` và nhảy tới tin nhắn đang hiển thị.
+- Đính kèm tệp (`<= 25 MB`) và âm thanh (`<= 10 MB`) qua `POST /api/v1/conversations/{id}/attachments` + WebSocket `message.send`; tải tệp hoặc nạp âm thanh phát qua `blob:` URL từ `GET /api/v1/conversations/{id}/attachments/{attachment_id}/content` với Bearer token.
+- **Thu âm tin nhắn thoại (`MediaRecorder`)**: nút micro ngay trên thanh soạn thảo gọi `navigator.mediaDevices.getUserMedia` + `MediaRecorder` (ưu tiên `audio/webm;codecs=opus`), hiển thị thanh đếm thời gian, cho phép hủy hoặc dừng để gửi trực tiếp (tự dừng ở 295 giây).
+- **Đọc tin nhắn mới (TTS — Web Speech API)**: nút bật/tắt trên tiêu đề hội thoại dùng `window.speechSynthesis` (`lang = 'vi-VN'`, ưu tiên giọng `vi-VN`), hàng đợi phát tuần tự không chồng âm cho tin văn bản mới và bản ghi âm mới, lưu tùy chọn theo `(user_id, conversation_id)` trên thiết bị (`localStorage`), không đọc tin cũ hay tin của chính mình, và dừng ngay lập tức khi chuyển hội thoại, tắt TTS hoặc phát audio thủ công.
 - Chat text: Enter để gửi, Shift+Enter xuống dòng, tối đa 4.000 Unicode code points; trạng thái đang gửi/lỗi, gửi lại cùng `client_message_id`, chống ACK/push trùng và đồng bộ lịch sử khi kết nối lại.
 - Lấy mốc đọc/số tin văn bản chưa đọc; nút **Đánh dấu đã đọc** chỉ cập nhật tới phần đã tải trong snapshot server. Đây là mốc đọc của chính bạn, không phải biên nhận đã đọc của người bên kia.
 - **Tóm tắt tin chưa đọc** có nguồn và phạm vi snapshot; thao tác tóm tắt giữ nguyên mốc đọc, lỗi có thể thử lại.
@@ -93,7 +98,10 @@ npm.cmd --prefix webchat/web run test:e2e:live
 ```
 
 - `test:e2e` chạy dự án `live-chat-chrome` (`e2e/chat.live.spec.ts`) trên Vite cổng **5175** (không cần Prism; `full-live-e2e` tự skip nếu chưa đặt `WEBCHAT_LIVE_GATEWAY_URL`).
-- `test:e2e:live` chạy dự án `full-live-e2e` (`e2e/full-live.spec.ts`) trên Vite cổng **5176** (hoặc `WEBCHAT_LIVE_WEB_URL` nếu trỏ tới container web dựng sẵn), kiểm chứng hai trình duyệt thật đăng ký, kết bạn, chat realtime, reload phân trang lịch sử và kịch bản **Issue #24**: cưỡng bức ngắt WebSocket của User A trong khi User B gửi 5 tin liên tiếp, khôi phục mạng và xác minh đủ 6 tin đúng thứ tự `seq` không trùng lặp.
+- `test:e2e:live` chạy dự án `full-live-e2e` (`e2e/full-live.spec.ts`) trên Vite cổng **5176** (hoặc `WEBCHAT_LIVE_WEB_URL` nếu trỏ tới container web dựng sẵn), kiểm chứng trên backend Docker thật (không mock):
+  1. Hai trình duyệt thật đăng ký, đăng nhập, kết bạn, chat realtime, kiểm tra layout cuộn và reload phân trang lịch sử `before_seq`.
+  2. Kịch bản **Issue #24**: cưỡng bức ngắt WebSocket của User A trong khi User B gửi 5 tin liên tiếp, khôi phục mạng và xác minh đủ 6 tin đúng thứ tự `seq` không trùng lặp.
+  3. Kịch bản **Tuần 15 (3 người dùng)**: tạo nhóm 3 người và xem thành viên qua UI, tìm kiếm tiếng Việt có dấu / không dấu, tải lên/tải xuống tệp đính kèm, thu âm trực tiếp qua nút **Thu âm tin nhắn thoại** (`MediaRecorder` + WebAudio sine-wave thật → Opus/WebM qua Chat Service & `ffprobe` → `<audio src="blob:...">`), và kiểm chứng TTS (`vi-VN`) dừng ngay khi chuyển phòng cùng lưu trạng thái trên thiết bị.
 - Có thể đổi cổng bằng `WEBCHAT_E2E_LIVE_WEB_PORT` và `WEBCHAT_E2E_FULL_LIVE_WEB_PORT`. Report HTML nằm trong `playwright-report/`; trace và ảnh trong `test-results/` (đã ignore).
 
 ## Cấu trúc
@@ -101,15 +109,15 @@ npm.cmd --prefix webchat/web run test:e2e:live
 ```text
 src/
   auth/          # AuthProvider, lưu/khôi phục phiên và unit tests
-  chat/          # Giao thức WebSocket (realtime.ts), merge state (messageState.ts), hook và unit tests
+  chat/          # Giao thức WebSocket (realtime.ts), merge state (messageState.ts), hàng đợi TTS/audio (ttsQueue.ts), hook và unit tests
   lib/           # API client, kiểu dữ liệu, xử lý lỗi và unit tests
-  components/    # Đăng nhập/đăng ký, khung chat, bạn bè, icon và thương hiệu
+  components/    # Đăng nhập/đăng ký, khung chat, tạo nhóm, đính kèm/thu âm, bạn bè, icon và thương hiệu
   App.tsx        # Chọn màn hình theo trạng thái xác thực
   main.tsx
   styles.css
 e2e/
   chat.live.spec.ts   # E2E giao thức WebSocket/backfill/buffer merge/reconnect với harness Playwright
-  full-live.spec.ts   # E2E 2 người dùng trên backend Docker thật (không mock)
+  full-live.spec.ts   # E2E nhiều người dùng trên backend Docker thật (không mock, gồm Issue #24 & Tuần 15)
 ```
 
 ## Thiết kế

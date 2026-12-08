@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, apiBaseUrl, setUnauthorizedHandler, type ReadState, type UnreadSummary } from './api'
+import {
+  api,
+  apiBaseUrl,
+  ApiError,
+  setUnauthorizedHandler,
+  type Attachment,
+  type MessagePage,
+  type ReadState,
+  type UnreadSummary,
+} from './api'
 
 const conversationId = 'c1000000-0000-4000-8000-000000000001'
 const emptyConversationId = 'c1000000-0000-4000-8000-000000000003'
@@ -123,5 +132,191 @@ describe('chat REST contract', () => {
     expect(fetch.mock.calls).toHaveLength(3)
     for (const [, options] of fetch.mock.calls) expect(options.headers).not.toHaveProperty('Prefer')
     expect(fetch.mock.calls[1][1].body).toBe('{"through_seq":42}')
+  })
+
+  it('searches messages with Vietnamese diacritics, pagination params, URL encoding, and signal', async () => {
+    const page: MessagePage = {
+      items: [
+        {
+          id: 'm1',
+          conversation_id: 'conv /1',
+          seq: 42,
+          sender: { id: 'u1', username: 'lam' },
+          created_at: '2026-12-01T10:00:00Z',
+          client_message_id: 'cm1',
+          content: { type: 'text', text: 'Gửi tài liệu dự án nhé' },
+        },
+      ],
+      has_more: true,
+    }
+    const fetch = respondWith(page)
+    const controller = new AbortController()
+    await expect(
+      api.searchMessages('opaque-token', 'conv /1', {
+        q: 'tài liệu dự án',
+        limit: 20,
+        before_seq: 45,
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual(page)
+
+    const [url, options] = fetch.mock.calls[0]
+    const parsedUrl = new URL(url)
+    expect(parsedUrl.pathname).toBe('/api/v1/conversations/conv%20%2F1/messages/search')
+    expect([...parsedUrl.searchParams]).toEqual([
+      ['q', 'tài liệu dự án'],
+      ['limit', '20'],
+      ['before_seq', '45'],
+    ])
+    expect(options).toEqual({
+      method: 'GET',
+      body: undefined,
+      signal: controller.signal,
+      headers: { Accept: 'application/json', Authorization: 'Bearer opaque-token' },
+    })
+  })
+
+  it('uploads an attachment with FormData containing kind and file and no manual Content-Type', async () => {
+    const attachment: Attachment = {
+      id: 'att-1',
+      kind: 'file',
+      file_name: 'bao-cao.pdf',
+      media_type: 'application/pdf',
+      byte_size: 128,
+    }
+    const fetch = respondWith(attachment, 201)
+    const controller = new AbortController()
+    const file = new File(['hello pdf'], 'bao-cao.pdf', { type: 'application/pdf' })
+
+    await expect(
+      api.uploadAttachment('opaque-token', 'conv /1', 'file', file, undefined, controller.signal),
+    ).resolves.toEqual(attachment)
+
+    const [url, options] = fetch.mock.calls[0]
+    expect(url).toBe(`${apiBaseUrl}/api/v1/conversations/conv%20%2F1/attachments`)
+    expect(options.method).toBe('POST')
+    expect(options.signal).toBe(controller.signal)
+    expect(options.headers).toEqual({ Accept: 'application/json', Authorization: 'Bearer opaque-token' })
+    expect(options.headers['Content-Type']).toBeUndefined()
+    expect(options.body).toBeInstanceOf(FormData)
+
+    const form = options.body as FormData
+    expect([...form.keys()]).toEqual(['kind', 'file'])
+    expect(form.get('kind')).toBe('file')
+    const uploaded = form.get('file') as File
+    expect(uploaded).toBeInstanceOf(File)
+    expect(uploaded.name).toBe('bao-cao.pdf')
+  })
+
+  it('resolves default filenames for Blob uploads and honors explicit fileName', async () => {
+    const audioAttachment: Attachment = {
+      id: 'att-audio',
+      kind: 'audio',
+      file_name: 'recording.webm',
+      media_type: 'audio/webm',
+      byte_size: 64,
+      duration_ms: 3500,
+    }
+    const fetch = respondWith(audioAttachment, 201)
+
+    await api.uploadAttachment('token', conversationId, 'audio', new Blob(['audio'], { type: 'audio/webm' }))
+    await api.uploadAttachment('token', conversationId, 'file', new Blob(['bin']))
+    await api.uploadAttachment('token', conversationId, 'file', new File(['x'], 'orig.txt'), 'custom.txt')
+
+    expect((fetch.mock.calls[0][1].body as FormData).get('file')).toMatchObject({ name: 'recording.webm' })
+    expect((fetch.mock.calls[1][1].body as FormData).get('file')).toMatchObject({ name: 'attachment.bin' })
+    expect((fetch.mock.calls[2][1].body as FormData).get('file')).toMatchObject({ name: 'custom.txt' })
+  })
+
+  it('surfaces 413 UPLOAD_TOO_LARGE and 415 UNSUPPORTED_MEDIA_TYPE on attachment upload', async () => {
+    respondWith({ request_id: 'req-413', error: { code: 'UPLOAD_TOO_LARGE', message: 'Too big' } }, 413)
+    await expect(
+      api.uploadAttachment('token', conversationId, 'file', new Blob(['x'])),
+    ).rejects.toMatchObject({
+      code: 'UPLOAD_TOO_LARGE',
+      status: 413,
+      requestId: 'req-413',
+      message: 'Tệp tải lên vượt quá dung lượng cho phép.',
+    })
+
+    respondWith({ request_id: 'req-415', error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Unsupported' } }, 415)
+    await expect(
+      api.uploadAttachment('token', conversationId, 'audio', new Blob(['x'])),
+    ).rejects.toMatchObject({
+      code: 'UNSUPPORTED_MEDIA_TYPE',
+      status: 415,
+      requestId: 'req-415',
+      message: 'Định dạng tệp hoặc bản ghi âm không được hỗ trợ.',
+    })
+  })
+
+  it('downloads an attachment as a binary Blob with Bearer header and without calling json()', async () => {
+    const payload = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+    const response = new Response(payload, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    const jsonSpy = vi.spyOn(response, 'json')
+    const fetch = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetch)
+
+    const controller = new AbortController()
+    const blob = await api.downloadAttachment('opaque-token', 'conv /1', 'att /1', controller.signal)
+
+    expect(jsonSpy).not.toHaveBeenCalled()
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob.size).toBe(4)
+    expect(fetch).toHaveBeenCalledWith(
+      `${apiBaseUrl}/api/v1/conversations/conv%20%2F1/attachments/att%20%2F1/content`,
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer opaque-token' },
+        signal: controller.signal,
+      },
+    )
+  })
+
+  it('triggers onUnauthorized when attachment download returns 401', async () => {
+    const unauthorized = vi.fn()
+    const cleanup = setUnauthorizedHandler(unauthorized)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 401 })))
+    try {
+      await expect(api.downloadAttachment('expired-token', conversationId, 'att-1')).rejects.toMatchObject({
+        status: 401,
+      })
+      expect(unauthorized).toHaveBeenCalledWith('expired-token')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('parses 404 ATTACHMENT_NOT_FOUND into ApiError during attachment download', async () => {
+    respondWith(
+      { request_id: 'req-att-404', error: { code: 'ATTACHMENT_NOT_FOUND', message: 'Not found' } },
+      404,
+    )
+    await expect(api.downloadAttachment('token', conversationId, 'missing-att')).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'ATTACHMENT_NOT_FOUND',
+      status: 404,
+      requestId: 'req-att-404',
+      message: 'Không tìm thấy tệp đính kèm hoặc tệp đã hết hạn.',
+    })
+  })
+
+  it('preserves AbortError during attachment download and converts network failures to NETWORK_ERROR', async () => {
+    const abort = new DOMException('Cancelled', 'AbortError')
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort))
+    await expect(api.downloadAttachment('token', conversationId, 'att-1', controller.signal)).rejects.toBe(abort)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ status: 200, ok: true, blob: () => Promise.reject(abort) }),
+    )
+    await expect(api.downloadAttachment('token', conversationId, 'att-1', controller.signal)).rejects.toBe(abort)
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    await expect(api.downloadAttachment('token', conversationId, 'att-1')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.downloadAttachment('token', conversationId, 'att-1')).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    })
   })
 })

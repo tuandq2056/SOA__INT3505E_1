@@ -33,16 +33,34 @@ export interface FriendRequest {
   created_at: string
 }
 
-export type Conversation =
-  | DirectConversation
-  | {
-      id: string
-      type: 'group'
-      name: string
-      created_by: PublicUser
-      member_count: number
-      created_at: string
-    }
+export interface GroupConversation {
+  id: string
+  type: 'group'
+  name: string
+  created_by: PublicUser
+  member_count: number
+  created_at: string
+}
+
+export type Conversation = DirectConversation | GroupConversation
+
+export interface GroupCreateInput {
+  name: string
+  member_ids: string[]
+}
+
+export type AttachmentKind = 'audio' | 'file'
+
+export type OutgoingContent =
+  | { type: 'text'; text: string }
+  | { type: AttachmentKind; attachment_id: string }
+
+export interface SearchMessagesOptions {
+  q: string
+  limit?: number
+  before_seq?: number
+  signal?: AbortSignal
+}
 
 export interface Attachment {
   id: string
@@ -128,6 +146,12 @@ const messages: Record<string, string> = {
   CLIENT_MESSAGE_ID_CONFLICT: 'Mã tin nhắn đã được dùng cho nội dung khác.',
   IDEMPOTENCY_CONFLICT: 'Yêu cầu lặp lại không khớp dữ liệu ban đầu.',
   INVALID_RANGE: 'Phạm vi truy vấn tin nhắn không hợp lệ.',
+  INVALID_MEMBERS: 'Danh sách thành viên chưa hợp lệ (cần chọn ít nhất 2 người bạn).',
+  UNSUPPORTED_MEDIA_TYPE: 'Định dạng tệp hoặc bản ghi âm không được hỗ trợ.',
+  INVALID_ATTACHMENT: 'Tệp đính kèm không hợp lệ hoặc bản ghi âm vượt quá 300 giây.',
+  ATTACHMENT_NOT_FOUND: 'Không tìm thấy tệp đính kèm hoặc tệp đã hết hạn.',
+  ATTACHMENT_KIND_MISMATCH: 'Loại tệp đính kèm không khớp với tin nhắn.',
+  ATTACHMENT_IN_USE: 'Tệp đính kèm này đã được sử dụng.',
   NETWORK_ERROR: 'Không kết nối được máy chủ. Kiểm tra kết nối và máy chủ API rồi thử lại.',
   INVALID_RESPONSE: 'Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.',
 }
@@ -177,26 +201,56 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
   accessToken?: string
+  headers?: Record<string, string>
   signal?: AbortSignal
 }
 
-async function request<T>(path: string, { method = 'GET', body, accessToken, signal }: RequestOptions = {}): Promise<T> {
-  let response: Response
+async function fetchApi(url: string, init: RequestInit): Promise<Response> {
   try {
-    response = await fetch(`${apiBaseUrl}/api/v1${path}`, {
-      method,
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    })
+    return await fetch(url, init)
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
+    if (init.signal?.aborted || isAbortError(error)) throw error
     throw new ApiError('NETWORK_ERROR')
   }
+}
+
+async function readErrorResponse(response: Response, signal?: AbortSignal): Promise<never> {
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    throw new ApiError('HTTP_ERROR', response.status)
+  }
+
+  const failure = data as Partial<ErrorResponse> | null
+  const detail = failure && typeof failure === 'object' ? failure.error : undefined
+  throw new ApiError(
+    typeof detail?.code === 'string' ? detail.code : 'HTTP_ERROR',
+    response.status,
+    typeof detail?.message === 'string' ? detail.message : undefined,
+    Array.isArray(detail?.fields) ? detail.fields : [],
+    typeof failure?.request_id === 'string' ? failure.request_id : undefined,
+    typeof detail?.related_id === 'string' ? detail.related_id : undefined,
+  )
+}
+
+async function request<T>(
+  path: string,
+  { method = 'GET', body, accessToken, headers, signal }: RequestOptions = {},
+): Promise<T> {
+  const isFormData = body instanceof FormData
+  const response = await fetchApi(`${apiBaseUrl}/api/v1${path}`, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined || isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(headers ?? {}),
+    },
+    body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
+    signal,
+  })
 
   // Invalidate even when an intermediary returns an empty/non-JSON 401 body.
   if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
@@ -204,27 +258,14 @@ async function request<T>(path: string, { method = 'GET', body, accessToken, sig
   // DELETE friendship is idempotent and returns 204 without JSON.
   if (response.status === 204) return undefined as T
 
-  let data: unknown
+  if (!response.ok) return readErrorResponse(response, signal)
+
   try {
-    data = await response.json()
+    return (await response.json()) as T
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw error
-    throw new ApiError(response.ok ? 'INVALID_RESPONSE' : 'HTTP_ERROR', response.status)
+    throw new ApiError('INVALID_RESPONSE', response.status)
   }
-
-  if (!response.ok) {
-    const failure = data as Partial<ErrorResponse> | null
-    const detail = failure && typeof failure === 'object' ? failure.error : undefined
-    throw new ApiError(
-      typeof detail?.code === 'string' ? detail.code : 'HTTP_ERROR',
-      response.status,
-      typeof detail?.message === 'string' ? detail.message : undefined,
-      Array.isArray(detail?.fields) ? detail.fields : [],
-      typeof failure?.request_id === 'string' ? failure.request_id : undefined,
-      typeof detail?.related_id === 'string' ? detail.related_id : undefined,
-    )
-  }
-  return data as T
 }
 
 function validateUser(user: PublicUser): PublicUser {
@@ -312,12 +353,99 @@ export const api = {
     return request(`/conversations/direct/${encodeURIComponent(friendId)}`, { method: 'PUT', accessToken, signal })
   },
 
+  createGroupConversation(
+    accessToken: string,
+    input: GroupCreateInput,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<GroupConversation> {
+    return request('/conversations/groups', {
+      method: 'POST',
+      body: { name: input.name, member_ids: input.member_ids },
+      accessToken,
+      headers: { 'Idempotency-Key': idempotencyKey },
+      signal,
+    })
+  },
+
+  getConversation(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<Conversation> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}`, { accessToken, signal })
+  },
+
+  listConversationMembers(
+    accessToken: string,
+    conversationId: string,
+    { signal, ...query }: PageOptions = {},
+  ): Promise<Page<PublicUser>> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/members${queryString(query)}`, {
+      accessToken,
+      signal,
+    })
+  },
+
   listConversations(accessToken: string, { signal, ...query }: PageOptions = {}): Promise<Page<Conversation>> {
     return request(`/conversations${queryString(query)}`, { accessToken, signal })
   },
 
   listMessages(accessToken: string, conversationId: string, { signal, ...query }: HistoryOptions = {}): Promise<MessagePage> {
     return request(`/conversations/${encodeURIComponent(conversationId)}/messages${queryString(query)}`, { accessToken, signal })
+  },
+
+  searchMessages(
+    accessToken: string,
+    conversationId: string,
+    { signal, ...query }: SearchMessagesOptions,
+  ): Promise<MessagePage> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/messages/search${queryString(query)}`, {
+      accessToken,
+      signal,
+    })
+  },
+
+  uploadAttachment(
+    accessToken: string,
+    conversationId: string,
+    kind: AttachmentKind,
+    file: Blob,
+    fileName?: string,
+    signal?: AbortSignal,
+  ): Promise<Attachment> {
+    const form = new FormData()
+    form.append('kind', kind)
+    const resolvedName =
+      fileName ?? (file instanceof File && file.name ? file.name : kind === 'audio' ? 'recording.webm' : 'attachment.bin')
+    // Backend MultiPartParser enforces max_files=1, max_fields=1, so only append kind and file.
+    form.append('file', file, resolvedName)
+    return request<Attachment>(`/conversations/${encodeURIComponent(conversationId)}/attachments`, {
+      method: 'POST',
+      body: form,
+      accessToken,
+      signal,
+    })
+  },
+
+  async downloadAttachment(
+    accessToken: string,
+    conversationId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await fetchApi(
+      `${apiBaseUrl}/api/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}/content`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      },
+    )
+    if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
+    if (!response.ok) return readErrorResponse(response, signal)
+    try {
+      return await response.blob()
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      throw new ApiError('INVALID_RESPONSE', response.status)
+    }
   },
 
   getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {

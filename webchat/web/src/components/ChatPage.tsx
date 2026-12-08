@@ -6,6 +6,7 @@ import { Brand } from './Brand';
 import { Icon } from './Icon';
 import { FriendsPanel } from './FriendsPanel';
 import { ConversationPanel } from './ConversationPanel';
+import { CreateGroupDialog } from './CreateGroupDialog';
 import { ChatRuntimeProvider, useChatRuntime } from '../chat/useConversationChat';
 
 function conversationName(conversation: Conversation) {
@@ -80,6 +81,7 @@ function ChatWorkspace() {
   const [search, setSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [workspaceView, setWorkspaceView] = useState<'messages' | 'friends'>('messages');
   const [pagingList, setPagingList] = useState(false);
   const [incomingCount, setIncomingCount] = useState(0);
@@ -259,7 +261,33 @@ function ChatWorkspace() {
   return <main className={`chat-app ${mobileOpen || workspaceView === 'friends' ? 'chat-mobile-open' : ''}`}>
     <nav className="nav-rail" aria-label="Điều hướng chính"><Brand compact /><div className="nav-rail-main"><button className={`rail-button ${workspaceView === 'messages' ? 'active' : ''}`} aria-label="Tin nhắn" aria-current={workspaceView === 'messages' ? 'page' : undefined} onClick={() => { setWorkspaceView('messages'); setMobileOpen(false); }}><Icon name="chat" size={25} /><span>Tin nhắn</span>{totalUnreadMessages > 0 && <span className="nav-badge" data-testid="nav-messages-badge" aria-hidden="true">{totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}</span>}</button><button className={`rail-button ${workspaceView === 'friends' ? 'active' : ''}`} aria-label="Bạn bè" aria-current={workspaceView === 'friends' ? 'page' : undefined} onClick={() => setWorkspaceView('friends')}><Icon name="users" size={25} /><span>Bạn bè</span>{incomingCount > 0 && <span className="nav-badge" data-testid="nav-friends-badge" aria-hidden="true">{incomingCount > 99 ? '99+' : incomingCount}</span>}</button></div><div className="nav-rail-bottom"><button className="rail-button" aria-label="Tài khoản của bạn" onClick={() => setProfileOpen(true)}><Avatar name={user.username} /></button><button className="rail-button" aria-label="Đăng xuất" onClick={logout}><Icon name="logout" /></button></div></nav>
     <aside className="chat-sidebar" aria-label="Danh sách trò chuyện">
-      <header className="sidebar-heading"><div><span className="eyebrow">KHÔNG GIAN CỦA BẠN</span><h1>Tin nhắn<span className="title-dot">.</span></h1></div><button className="icon-button" aria-label="Tải lại danh sách trò chuyện" disabled={listLoading} onClick={() => setListRevision(value => value + 1)}><Icon name="refresh" className={listLoading ? 'rotating' : undefined} /></button></header>
+      <header className="sidebar-heading">
+        <div>
+          <span className="eyebrow">KHÔNG GIAN CỦA BẠN</span>
+          <h1>Tin nhắn<span className="title-dot">.</span></h1>
+        </div>
+        <div className="sidebar-heading-actions">
+          <button
+            type="button"
+            className="icon-button create-group-button"
+            aria-label="Tạo nhóm trò chuyện"
+            data-testid="open-create-group"
+            title="Tạo nhóm trò chuyện"
+            onClick={() => setCreateGroupOpen(true)}
+          >
+            <Icon name="plus" size={20} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Tải lại danh sách trò chuyện"
+            disabled={listLoading}
+            onClick={() => setListRevision(value => value + 1)}
+          >
+            <Icon name="refresh" className={listLoading ? 'rotating' : undefined} />
+          </button>
+        </div>
+      </header>
       <label className="conversation-search"><Icon name="search" size={20} /><input type="search" placeholder="Tìm cuộc trò chuyện" aria-label="Tìm cuộc trò chuyện" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <div className="conversation-section-label">Tất cả cuộc trò chuyện <span>{conversations.length}</span></div>
       <div className="conversation-list" aria-busy={listLoading}>
@@ -317,6 +345,17 @@ function ChatWorkspace() {
       </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
     </section>
     {profileOpen && <ProfileDialog user={user} onClose={() => setProfileOpen(false)} onLogout={logout} />}
+    {createGroupOpen && accessToken && (
+      <CreateGroupDialog
+        accessToken={accessToken}
+        currentUser={user}
+        onClose={() => setCreateGroupOpen(false)}
+        onCreated={group => {
+          setCreateGroupOpen(false);
+          openFriendConversation(group);
+        }}
+      />
+    )}
   </main>;
 }
 

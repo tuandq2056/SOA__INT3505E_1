@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { api, apiBaseUrl, errorMessage, isAbortError } from '../lib/api';
-import type { Conversation, Message, ReadState, UnreadSummary } from '../lib/api';
+import type { AttachmentKind, Conversation, Message, ReadState, UnreadSummary } from '../lib/api';
 import { ChatConnection } from './realtime';
 import type { ConnectionState, PendingMessage } from './realtime';
 import { mergeConversationMessages } from './messageState';
+import { getTtsPreference, LivePlaybackController, saveTtsPreference } from './ttsQueue';
 
 export interface ConversationData {
   messages: Message[];
@@ -14,6 +15,9 @@ export interface ConversationData {
   historyError: string;
   hasMore: boolean;
   paging: boolean;
+  uploading: boolean;
+  uploadError: string;
+  ttsEnabled: boolean;
   readState: ReadState | null;
   readSnapshotSeq: number;
   readLoading: boolean;
@@ -26,12 +30,13 @@ export interface ConversationData {
 
 const initialData: ConversationData = {
   messages: [], initialized: false, historyLoading: true, historyError: '', hasMore: false, paging: false,
+  uploading: false, uploadError: '', ttsEnabled: false,
   readState: null, readSnapshotSeq: 0, readLoading: true, readError: '', markingRead: false,
   summary: null, summaryLoading: false, summaryError: '',
 };
 
 const initialConnection: ConnectionState = { status: 'connecting', conversationId: null, latestSeq: 0 };
-type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary';
+type RequestKind = 'history' | 'older' | 'read' | 'mark' | 'summary' | 'upload';
 
 function socketUrl(): string {
   const configured = import.meta.env.VITE_WS_URL?.trim();
@@ -53,6 +58,11 @@ export interface ChatRuntime {
   reload: (id: string) => void;
   loadOlder: (id: string) => void;
   sendText: (id: string, text: string) => boolean;
+  sendAttachment: (id: string, kind: AttachmentKind, file: Blob, fileName?: string) => Promise<boolean>;
+  clearUploadError: (id: string) => void;
+  toggleTts: (id: string) => void;
+  stopAllPlayback: () => void;
+  registerAudioElement: (audio: HTMLAudioElement) => () => void;
   retryMessage: (id: string) => void;
   reconnect: () => void;
   markRead: (id: string) => void;
@@ -69,16 +79,22 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [protocolError, setProtocolError] = useState('');
   const engine = useRef<ChatConnection | null>(null);
+  const playback = useRef<LivePlaybackController | null>(null);
+  const manualAudios = useRef(new Set<HTMLAudioElement>());
+  const manualAudioCleanups = useRef(new Map<HTMLAudioElement, () => void>());
   const activeId = useRef<string | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const generation = useRef(0);
   const requests = useRef(new Map<string, AbortController>());
 
   const update = useCallback((id: string, transform: (previous: ConversationData) => ConversationData) => {
-    const previous = dataRef.current[id] ?? initialData;
+    const previous = dataRef.current[id] ?? {
+      ...initialData,
+      ttsEnabled: user?.id ? getTtsPreference(user.id, id) : false,
+    };
     dataRef.current = { ...dataRef.current, [id]: transform(previous) };
     setConversations(dataRef.current);
-  }, []);
+  }, [user?.id]);
 
   const startRequest = useCallback((kind: RequestKind, id: string) => {
     const key = `${kind}:${id}`;
@@ -128,7 +144,19 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const page = await api.listMessages(accessToken, id, { limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
-      update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, page.items, user?.id ?? ''), initialized: true, historyLoading: false, hasMore: page.has_more }));
+      const loadedIds = page.items.map(message => message.id);
+      engine.current?.markSeen(loadedIds);
+      playback.current?.markKnownMessages(loadedIds);
+      const currentUserId = user?.id ?? '';
+      const ttsEnabled = currentUserId ? getTtsPreference(currentUserId, id) : false;
+      update(id, previous => ({
+        ...previous,
+        ...mergeConversationMessages(previous, page.items, currentUserId),
+        initialized: true,
+        historyLoading: false,
+        hasMore: page.has_more,
+        ttsEnabled,
+      }));
       const maxSeq = Math.max(0, ...dataRef.current[id].messages.map(message => message.seq));
       engine.current?.subscribe(id, maxSeq, { active: activeId.current === id });
     } catch (cause) {
@@ -142,6 +170,18 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     if (!user || !accessToken) return;
     const version = generation.current;
     let current: ChatConnection | undefined;
+    const playbackController = new LivePlaybackController({
+      currentUserId: user.id,
+      downloadAudio: (conversationId, attachmentId, signal) =>
+        api.downloadAttachment(accessToken, conversationId, attachmentId, signal),
+    });
+    playback.current = playbackController;
+    for (const audio of manualAudios.current) {
+      manualAudioCleanups.current.set(audio, playbackController.registerManualAudio(audio));
+    }
+    if (activeId.current) {
+      playbackController.setActiveConversation(activeId.current, getTtsPreference(user.id, activeId.current));
+    }
     try {
       current = new ChatConnection({
         accessToken, userId: user.id, url: socketUrl(),
@@ -158,6 +198,14 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
             update(conversationId, previous => ({ ...previous, ...mergeConversationMessages(previous, messages, user.id) }));
           }
         },
+        onBackfill: batch => {
+          if (generation.current !== version || batch.length === 0) return;
+          playbackController.markKnownMessages(batch.map(message => message.id));
+        },
+        onLiveMessage: message => {
+          if (generation.current !== version) return;
+          playbackController.enqueueMessage(message);
+        },
         onState: next => { if (generation.current === version) setConnection(next); },
         onPending: next => { if (generation.current === version) setPending(next); },
         onError: error => { if (generation.current === version) setProtocolError(error.message); },
@@ -168,6 +216,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       if (activeId.current) current.setActiveConversation(activeId.current);
       for (const [id, record] of Object.entries(dataRef.current)) {
         if (record.initialized) {
+          const ids = record.messages.map(message => message.id);
+          playbackController.markKnownMessages(ids);
+          current.markSeen(ids);
           current.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: id === activeId.current });
         }
       }
@@ -177,6 +228,12 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
     return () => {
       generation.current += 1;
+      for (const unregister of manualAudioCleanups.current.values()) {
+        unregister();
+      }
+      manualAudioCleanups.current.clear();
+      playbackController.dispose();
+      if (playback.current === playbackController) playback.current = null;
       current?.close();
       engine.current = null;
       for (const controller of requests.current.values()) controller.abort();
@@ -194,9 +251,16 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   }, [loadHistory, loadReadState]);
 
   const activate = useCallback((id: string) => {
-    if (activeId.current !== id) setProtocolError('');
+    const switched = activeId.current !== id;
+    if (switched) {
+      setProtocolError('');
+      playback.current?.stopAll();
+    }
     activeId.current = id;
     setActiveConversationId(id);
+    const ttsEnabled = user ? getTtsPreference(user.id, id) : false;
+    update(id, previous => (previous.ttsEnabled === ttsEnabled ? previous : { ...previous, ttsEnabled }));
+    playback.current?.setActiveConversation(id, ttsEnabled);
     engine.current?.setActiveConversation(id);
     const record = dataRef.current[id];
     if (!record?.initialized) {
@@ -205,12 +269,14 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       engine.current?.subscribe(id, Math.max(0, ...record.messages.map(message => message.seq)), { active: true });
     }
     if (!record?.readState && !requests.current.has(`read:${id}`)) void loadReadState(id);
-  }, [loadHistory, loadReadState]);
+  }, [loadHistory, loadReadState, update, user]);
 
   const deactivate = useCallback((id: string) => {
     if (activeId.current !== id) return;
     activeId.current = null;
     setActiveConversationId(null);
+    playback.current?.setActiveConversation(null, false);
+    playback.current?.stopAll();
     engine.current?.setActiveConversation(null);
   }, []);
 
@@ -229,6 +295,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     try {
       const page = await api.listMessages(accessToken, id, { before_seq: before, limit: 30, signal: controller.signal });
       if (controller.signal.aborted || generation.current !== version) return;
+      const loadedIds = page.items.map(message => message.id);
+      engine.current?.markSeen(loadedIds);
+      playback.current?.markKnownMessages(loadedIds);
       const older = page.items.filter(message => message.seq < before);
       update(id, previous => ({ ...previous, ...mergeConversationMessages(previous, older, user?.id ?? ''), hasMore: page.has_more && older.length > 0 }));
     } catch (cause) {
@@ -250,6 +319,77 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       return false;
     }
   }, [connection.status, connection.conversationId]);
+
+  const sendAttachment = useCallback(async (
+    id: string,
+    kind: AttachmentKind,
+    file: Blob,
+    fileName?: string,
+  ): Promise<boolean> => {
+    if (!accessToken || !engine.current || !dataRef.current[id]?.initialized || connection.status !== 'connected' || connection.conversationId !== id) {
+      return false;
+    }
+    const { controller, key, version } = startRequest('upload', id);
+    update(id, previous => ({ ...previous, uploading: true, uploadError: '' }));
+    try {
+      const uploaded = await api.uploadAttachment(accessToken, id, kind, file, fileName, controller.signal);
+      if (controller.signal.aborted || generation.current !== version) return false;
+      if (!engine.current) {
+        update(id, previous => ({ ...previous, uploadError: 'Chưa kết nối với cuộc trò chuyện. Hãy kết nối rồi thử lại.' }));
+        return false;
+      }
+      engine.current.sendAttachment(id, uploaded);
+      setProtocolError('');
+      return true;
+    } catch (cause) {
+      if (!controller.signal.aborted && generation.current === version && !isAbortError(cause)) {
+        update(id, previous => ({ ...previous, uploadError: errorMessage(cause) }));
+      }
+      return false;
+    } finally {
+      if (requests.current.get(key) === controller) {
+        requests.current.delete(key);
+        if (!controller.signal.aborted && generation.current === version) {
+          update(id, previous => ({ ...previous, uploading: false }));
+        }
+      }
+    }
+  }, [accessToken, connection.conversationId, connection.status, startRequest, update]);
+
+  const clearUploadError = useCallback((id: string) => {
+    update(id, previous => (previous.uploadError ? { ...previous, uploadError: '' } : previous));
+  }, [update]);
+
+  const toggleTts = useCallback((id: string) => {
+    if (!user) return;
+    const previous = dataRef.current[id]?.ttsEnabled ?? getTtsPreference(user.id, id);
+    const next = !previous;
+    saveTtsPreference(user.id, id, next);
+    update(id, record => ({ ...record, ttsEnabled: next }));
+    if (activeId.current === id) {
+      playback.current?.setActiveConversation(id, next);
+      if (!next) playback.current?.stopAll();
+    }
+  }, [update, user]);
+
+  const stopAllPlayback = useCallback(() => {
+    playback.current?.stopAll();
+  }, []);
+
+  const registerAudioElement = useCallback((audio: HTMLAudioElement) => {
+    manualAudios.current.add(audio);
+    if (playback.current && !manualAudioCleanups.current.has(audio)) {
+      manualAudioCleanups.current.set(audio, playback.current.registerManualAudio(audio));
+    }
+    return () => {
+      manualAudios.current.delete(audio);
+      const unregister = manualAudioCleanups.current.get(audio);
+      if (unregister) {
+        manualAudioCleanups.current.delete(audio);
+        unregister();
+      }
+    };
+  }, []);
 
   const retryMessage = useCallback((id: string) => { setProtocolError(''); engine.current?.retry(id); }, []);
   const reconnect = useCallback(() => { setProtocolError(''); engine.current?.reconnect(); }, []);
@@ -320,8 +460,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ChatRuntime>(() => ({
     conversations, connection: { ...connection, error: protocolError || connection.error }, pending,
-    ensureConversations, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread,
-  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, retryMessage, reconnect, markRead, summarizeUnread]);
+    ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError,
+    toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread,
+  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, summarizeUnread]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
@@ -342,12 +483,21 @@ export function useConversationChat(conversation: Conversation) {
     activate(id);
     return () => deactivate(id);
   }, [id, activate, deactivate]);
-  const data = runtime.conversations[id] ?? initialData;
+  const data = runtime.conversations[id] ?? {
+    ...initialData,
+    ttsEnabled: user ? getTtsPreference(user.id, id) : false,
+  };
   return {
     ...data, connection: runtime.connection,
     pending: runtime.pending.filter(message => message.conversationId === id && !data.messages.some(committed => committed.sender.id === user?.id && committed.client_message_id === message.clientMessageId)),
     loadOlder: () => { void runtime.loadOlder(id); }, reloadHistory: () => runtime.reload(id),
-    sendText: (text: string) => runtime.sendText(id, text), retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,
+    sendText: (text: string) => runtime.sendText(id, text),
+    sendAttachment: (kind: AttachmentKind, file: Blob, fileName?: string) => runtime.sendAttachment(id, kind, file, fileName),
+    clearUploadError: () => runtime.clearUploadError(id),
+    toggleTts: () => runtime.toggleTts(id),
+    stopAllPlayback: runtime.stopAllPlayback,
+    registerAudioElement: runtime.registerAudioElement,
+    retryMessage: runtime.retryMessage, reconnect: runtime.reconnect,
     markRead: () => { void runtime.markRead(id); }, summarizeUnread: () => { void runtime.summarizeUnread(id); },
   };
 }

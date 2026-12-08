@@ -1,12 +1,12 @@
 # Đối chiếu frontend với hợp đồng API
 
-Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, chat text, mốc đọc và tóm tắt tin chưa đọc. Ứng dụng hoạt động thuần ở chế độ **live** (không còn chế độ Prism/mock transport), kết nối trực tiếp Gateway/backend qua REST và WebSocket theo OpenAPI/AsyncAPI.
+Frontend hiện có xác thực, bạn bè, mở hội thoại riêng, tạo nhóm và xem thành viên, chat text/tệp/ghi âm thoại, tìm kiếm tin nhắn tiếng Việt có dấu, đọc tin nhắn mới (TTS), mốc đọc và tóm tắt tin chưa đọc. Ứng dụng hoạt động thuần ở chế độ **live** (không còn chế độ Prism/mock transport), kết nối trực tiếp Gateway/backend qua REST và WebSocket theo OpenAPI/AsyncAPI.
 
-Nguồn đối chiếu: [OpenAPI](../webchat/contracts/openapi.yaml), [AsyncAPI](../webchat/contracts/asyncapi.yaml), [API client](../webchat/web/src/lib/api.ts), [AuthProvider](../webchat/web/src/auth/AuthProvider.tsx) và các màn hình trong [components](../webchat/web/src/components/).
+Nguồn đối chiếu: [OpenAPI](../webchat/contracts/openapi.yaml), [AsyncAPI](../webchat/contracts/asyncapi.yaml), [API client](../webchat/web/src/lib/api.ts), [AuthProvider](../webchat/web/src/auth/AuthProvider.tsx), [ttsQueue.ts](../webchat/web/src/chat/ttsQueue.ts) và các màn hình trong [components](../webchat/web/src/components/).
 
 ## REST công khai
 
-Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 operation công khai; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Frontend có luồng sử dụng 15/23 operation công khai.
+Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 operation công khai cốt lõi; hai operation `/internal/v1/...` dành cho giao tiếp giữa dịch vụ và không được frontend gọi. Frontend có luồng sử dụng **21/23** operation công khai trong bảng đối chiếu dưới đây.
 
 | Method và đường dẫn | Operation | Frontend |
 | --- | --- | --- |
@@ -22,14 +22,14 @@ Tất cả đường dẫn dưới đây có tiền tố `/api/v1`. Có 23 opera
 | `GET /friends` | `listFriends` | Danh sách bạn bè và phân trang cursor. |
 | `DELETE /friends/{friend_id}` | `deleteFriend` | Hủy kết bạn; xử lý response `204` không có JSON. |
 | `PUT /conversations/direct/{friend_id}` | `putDirectConversation` | Mở hội thoại riêng từ một người bạn; nhận hội thoại do server trả về. |
-| `POST /conversations/groups` | `createGroupConversation` | Chưa có luồng tạo nhóm. |
+| `POST /conversations/groups` | `createGroupConversation` | Tạo nhóm từ tên nhóm (1–80 ký tự) và 2–49 bạn bè (`3–50` thành viên); tự sinh `Idempotency-Key` (UUID) theo payload form và giữ nguyên key khi thử lại ([CreateGroupDialog.tsx](../webchat/web/src/components/CreateGroupDialog.tsx)). |
 | `GET /conversations` | `listConversations` | Danh sách hội thoại, lọc tên trên dữ liệu đã tải, tải thêm bằng cursor. |
-| `GET /conversations/{conversation_id}` | `getConversation` | Chưa gọi riêng; màn hình dùng metadata từ danh sách hoặc kết quả mở chat. |
-| `GET /conversations/{conversation_id}/members` | `listConversationMembers` | Chưa có màn hình thành viên nhóm. |
-| `POST /conversations/{conversation_id}/attachments` | `uploadAttachment` | Chưa có gửi tệp/ghi âm. |
-| `GET /conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | Chưa có tải/phát nội dung tệp; lịch sử chỉ hiện tên attachment nếu có. |
+| `GET /conversations/{conversation_id}` | `getConversation` | Tải lại thông tin nhóm mới nhất khi mở hộp thoại thành viên ([GroupMembersDialog](../webchat/web/src/components/ConversationPanel.tsx)). |
+| `GET /conversations/{conversation_id}/members` | `listConversationMembers` | Xem danh sách thành viên nhóm với vai trò (`Người tạo`, `Bạn`) và phân trang cursor ([GroupMembersDialog](../webchat/web/src/components/ConversationPanel.tsx)). |
+| `POST /conversations/{conversation_id}/attachments` | `uploadAttachment` | Tải tệp đính kèm (`<= 25 MB`) hoặc âm thanh từ trình chọn tệp / bộ thu âm `MediaRecorder` (`<= 10 MB`) qua `multipart/form-data`, sau đó gửi `message.send` qua WebSocket. |
+| `GET /conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | Tải nội dung bằng Bearer token để tải tệp xuống trình duyệt hoặc tạo `blob:` URL phát trong `<audio>` và hàng đợi phát tự động ([AttachmentMessage.tsx](../webchat/web/src/components/AttachmentMessage.tsx)). |
 | `GET /conversations/{conversation_id}/messages` | `listMessages` | Đọc lịch sử, hiển thị tăng dần theo `seq`, tải tin cũ bằng `before_seq` và đồng bộ phần thiếu bằng `after_seq`/`through_seq`. |
-| `GET /conversations/{conversation_id}/messages/search` | `searchMessages` | Chưa có tìm kiếm nội dung tin nhắn. Ô tìm hội thoại không gọi operation này. |
+| `GET /conversations/{conversation_id}/messages/search` | `searchMessages` | Tìm kiếm tin nhắn văn bản tiếng Việt trong cuộc trò chuyện (1–200 ký tự, giữ nguyên dấu tiếng Việt, không phân biệt hoa/thường), hỗ trợ phân trang `before_seq` và nhảy tới tin nhắn đã tải. |
 | `GET /conversations/{conversation_id}/read-state` | `getReadState` | Mốc đọc của bản thân và số tin văn bản chưa đọc. |
 | `PUT /conversations/{conversation_id}/read-state` | `putReadState` | Nút đánh dấu chủ động, chặn vượt phần đã tải và snapshot server; không tự đánh dấu khi mở hội thoại. |
 | `POST /conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | POST không body, hiển thị ready/empty, nguồn/phạm vi/snapshot, lỗi và thử lại; không thay đổi mốc đọc. |
@@ -56,8 +56,23 @@ Luồng phục hồi kết nối (Issue #24):
 
 `GET /read-state` lấy mốc đọc ban đầu; giao diện chỉ chuyển mốc đọc sau response `PUT /read-state` thành công và xem tóm tắt không tự đánh dấu đã đọc. Khi đọc lịch sử mới hoặc nhận tin realtime chéo thời điểm, frontend đối chiếu các tin văn bản mới để giữ đúng số `unread_text_count`.
 
+## Nhóm, tìm kiếm, đính kèm, thu âm thoại và TTS (Tuần 15)
+
+- **Tạo nhóm & Thành viên**: [CreateGroupDialog.tsx](../webchat/web/src/components/CreateGroupDialog.tsx) gửi `POST /api/v1/conversations/groups` kèm header `Idempotency-Key` (tái sử dụng khi payload giữ nguyên, tránh tạo trùng). Trong [ConversationPanel.tsx](../webchat/web/src/components/ConversationPanel.tsx), nút xem thành viên gọi song song `GET /conversations/{id}` và `GET /conversations/{id}/members` kèm phân trang cursor.
+- **Tìm kiếm tin nhắn tiếng Việt có dấu**: thanh tìm kiếm trong hội thoại gọi `GET /conversations/{id}/messages/search?q=...`, giữ nguyên dấu tiếng Việt theo backend (tìm không dấu không khớp tin có dấu), hỗ trợ xem kết quả cũ hơn qua `before_seq` và cuộn tới tin nhắn khớp trong lịch sử đang hiển thị.
+- **Đính kèm tệp & Bộ thu âm thoại (`MediaRecorder`)**: thanh soạn thảo cung cấp nút đính kèm tệp và nút **Thu âm tin nhắn thoại** (`voice-record-button`). Khi thu âm, trình duyệt yêu cầu `navigator.mediaDevices.getUserMedia({ audio: true })` và khởi tạo `MediaRecorder` (ưu tiên `audio/webm;codecs=opus`, `audio/webm`, `audio/ogg;codecs=opus`, `audio/mp4`; giới hạn 295 giây), cho phép hủy hoặc dừng để gửi trực tiếp qua `uploadAttachment` + WebSocket `message.send`. [AttachmentMessage.tsx](../webchat/web/src/components/AttachmentMessage.tsx) tải tệp bằng `downloadAttachment` kèm Bearer token, tạo `blob:` URL cho `<audio>` hoặc kích hoạt tải xuống trình duyệt.
+- **Đọc tin nhắn mới (TTS — `Web Speech API`)**: [ttsQueue.ts](../webchat/web/src/chat/ttsQueue.ts) (`LivePlaybackController`) điều phối hàng đợi phát tuần tự không chồng âm cho phòng đang mở khi bật nút TTS trên tiêu đề hội thoại:
+  - Dùng `window.speechSynthesis` / `SpeechSynthesisUtterance` với `lang = 'vi-VN'` và ưu tiên giọng `vi-VN` (`pickVietnameseVoice`).
+  - Hàng đợi phát tuần tự cả tin văn bản mới và bản ghi âm đến trực tiếp (`onLiveMessage`), đồng thời tự ngắt phát tự động hoặc các `<audio>` khác khi người dùng bấm phát thủ công.
+  - Lưu tùy chọn bật/tắt theo từng `(user.id, conversation.id)` trên thiết bị trong `localStorage` (`webchat.tts.v1`, có fallback bộ nhớ trong phiên nếu storage bị giới hạn).
+  - Không bao giờ đọc tin của chính mình (`message.sender.id === currentUserId`) hoặc các tin cũ/backfill đã biết (`markKnownMessages` và `processedMessageIds`).
+  - **Hủy ngay lập tức khi chuyển phòng**: chuyển hội thoại (`activate`), rời màn hình (`deactivate`), tắt nút TTS hoặc đăng xuất gọi `stopAll()` → `speechSynthesis.cancel()`, abort tải audio đang dở, dừng `<audio>` và xóa hàng đợi.
+
 ## Kiểm chứng E2E và phần còn lại
 
 - **Kiểm chứng giao thức (harness Playwright)**: `npm --prefix webchat/web run test:e2e` chạy [chat.live.spec.ts](../webchat/web/e2e/chat.live.spec.ts) trên Vite live mode để kiểm tra frame `session.authenticate`, `conversation.subscribe`, chống trùng ACK/push, `client_message_id` replay, và kịch bản Issue #24 (cưỡng bức đóng socket khi peer gửi 5 tin liên tiếp, phát trùng `message.created` trong lúc subscribe, xác minh backfill + buffer merge đủ 5 tin theo `seq` không trùng).
-- **Kiểm chứng backend thật (2 người dùng, không mock)**: đặt `WEBCHAT_LIVE_GATEWAY_URL=http://127.0.0.1:8080` và chạy `npm --prefix webchat/web run test:e2e:live` ([full-live.spec.ts](../webchat/web/e2e/full-live.spec.ts)) để kiểm chứng đăng ký, đăng nhập, kết bạn, mở hội thoại, chat realtime, phân trang `before_seq`, đánh dấu đã đọc và kịch bản Issue #24 cưỡng bức ngắt WebSocket của User A trong khi User B gửi 5 tin liên tiếp trên Chat Service + PostgreSQL thật.
-- **Mở rộng còn lại**: nhóm và thành viên, tìm nội dung tin, upload/download/phát tệp và audio, TTS, đăng nhập Google nếu được bật. TTS chưa được triển khai; OpenAPI hiện không định nghĩa operation REST riêng cho TTS.
+- **Kiểm chứng backend thật (không mock)**: đặt `WEBCHAT_LIVE_GATEWAY_URL=http://127.0.0.1:8080` và chạy `npm --prefix webchat/web run test:e2e:live` ([full-live.spec.ts](../webchat/web/e2e/full-live.spec.ts)) với 3 kịch bản end-to-end:
+  1. Hai người dùng đăng ký, đăng nhập lại, kết bạn, mở hội thoại, chat realtime, kiểm tra layout cuộn, và reload phân trang `before_seq`.
+  2. Kịch bản Issue #24: cưỡng bức ngắt WebSocket của User A trong khi User B gửi 5 tin liên tiếp, khôi phục mạng và xác minh đủ 6 tin đúng thứ tự `seq` không trùng lặp.
+  3. **Kịch bản Tuần 15 (3 người dùng)**: tạo nhóm 3 người qua UI (kiểm tra danh sách 3 thành viên), tìm kiếm tin nhắn tiếng Việt có dấu / không dấu, tải lên và tải xuống tệp đính kèm, thu âm tin nhắn thoại bằng nút **Thu âm tin nhắn thoại** (`MediaRecorder` + luồng WebAudio sine-wave thật gửi Opus/WebM qua Chat Service & `ffprobe`, phát qua `<audio src="blob:...">`), và kiểm chứng TTS (`vi-VN`) không đọc tin cũ/tin bản thân, dừng ngay khi chuyển sang hội thoại khác và giữ nguyên trạng thái bật trên thiết bị khi mở lại nhóm mà không đọc lặp tin cũ.
+- **Mở rộng còn lại**: đăng nhập Google (`googleStart`, `googleExchange`) nếu được bật ở Gateway, cùng các endpoint vòng đời token mới bổ sung trong OpenAPI (`refreshToken`, `logout`, `revokeTokens`, `getMeV2`). TTS sử dụng Web Speech API phía trình duyệt và không dùng operation REST riêng.

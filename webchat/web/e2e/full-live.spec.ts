@@ -284,4 +284,403 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await ctxB.close();
     }
   });
+
+  test('3-person group chat, Vietnamese diacritic search, file & voice-recorder audio attachments, and TTS with room-switch stop (Week 15)', async ({ browser, request }) => {
+    test.setTimeout(120_000);
+    const gateway = process.env.WEBCHAT_LIVE_GATEWAY_URL!.trim().replace(/\/+$/, '');
+    const suffix = `${Date.now().toString().slice(-5)}_${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`;
+    const userA = `w15_a_${suffix}`;
+    const userB = `w15_b_${suffix}`;
+    const userC = `w15_c_${suffix}`;
+    const password = 'example123';
+
+    interface TtsSpokenEntry {
+      text: string;
+      lang: string;
+      voiceLang: string | null;
+    }
+    interface TtsTestState {
+      spoken: TtsSpokenEntry[];
+      cancelCount: number;
+      speaking: boolean;
+    }
+
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+
+    await pageA.addInitScript(() => {
+      interface FakeVoice {
+        lang: string;
+        name: string;
+        default: boolean;
+        localService: boolean;
+        voiceURI: string;
+      }
+
+      const ttsState: TtsTestState = { spoken: [], cancelCount: 0, speaking: false };
+      (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState = ttsState;
+
+      let activeTimer: number | null = null;
+      let activeUtterance: PatchedUtterance | null = null;
+      const fakeVoices: FakeVoice[] = [
+        { lang: 'en-US', name: 'English', default: true, localService: true, voiceURI: 'en-US' },
+        { lang: 'vi-VN', name: 'Vietnamese', default: false, localService: true, voiceURI: 'vi-VN' },
+      ];
+
+      class PatchedUtterance {
+        text: string;
+        lang: string;
+        voice: FakeVoice | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+
+        constructor(text = '') {
+          this.text = text;
+          this.lang = '';
+          this.voice = null;
+          this.onend = null;
+          this.onerror = null;
+        }
+      }
+
+      (window as unknown as { SpeechSynthesisUtterance: typeof PatchedUtterance }).SpeechSynthesisUtterance =
+        PatchedUtterance;
+
+      const fakeSynthesis = {
+        paused: false,
+        speaking: false,
+        pending: false,
+        getVoices: () => fakeVoices,
+        resume: () => {
+          fakeSynthesis.paused = false;
+        },
+        cancel: () => {
+          ttsState.cancelCount += 1;
+          ttsState.speaking = false;
+          fakeSynthesis.speaking = false;
+          if (activeTimer !== null) {
+            window.clearTimeout(activeTimer);
+            activeTimer = null;
+          }
+          activeUtterance = null;
+        },
+        speak: (utterance: PatchedUtterance) => {
+          if (activeTimer !== null) {
+            window.clearTimeout(activeTimer);
+            activeTimer = null;
+          }
+          ttsState.spoken.push({
+            text: utterance.text,
+            lang: utterance.lang,
+            voiceLang: utterance.voice ? utterance.voice.lang : null,
+          });
+          ttsState.speaking = true;
+          fakeSynthesis.speaking = true;
+          activeUtterance = utterance;
+          activeTimer = window.setTimeout(() => {
+            if (activeUtterance === utterance) {
+              ttsState.speaking = false;
+              fakeSynthesis.speaking = false;
+              activeUtterance = null;
+              if (typeof utterance.onend === 'function') utterance.onend();
+            }
+          }, 2500);
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        get: () => fakeSynthesis,
+      });
+
+      if (!navigator.mediaDevices) {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} });
+      }
+      navigator.mediaDevices.getUserMedia = async () => {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          void ctx.resume().catch(() => {});
+        }
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.value = 0.2;
+        const dest = ctx.createMediaStreamDestination();
+        osc.frequency.value = 440;
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start();
+        for (const track of dest.stream.getTracks()) {
+          const origStop = track.stop.bind(track);
+          track.stop = () => {
+            origStop();
+            try {
+              osc.stop();
+            } catch {
+              // ignore stopped oscillator
+            }
+            try {
+              void ctx.close();
+            } catch {
+              // ignore closed context
+            }
+          };
+        }
+        return dest.stream;
+      };
+    });
+
+    try {
+      // 1. Register userA (pageA), userB (pageB), and userC (via real Gateway REST)
+      await pageA.goto('/#/register');
+      await pageA.getByLabel('Tên đăng nhập', { exact: true }).fill(userA);
+      await pageA.getByLabel('Mật khẩu', { exact: true }).fill(password);
+      await pageA.getByLabel('Nhập lại mật khẩu', { exact: true }).fill(password);
+      await pageA.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
+      await expect(pageA.getByRole('button', { name: 'Bạn bè', exact: true })).toBeVisible({ timeout: 15_000 });
+
+      await pageB.goto('/#/register');
+      await pageB.getByLabel('Tên đăng nhập', { exact: true }).fill(userB);
+      await pageB.getByLabel('Mật khẩu', { exact: true }).fill(password);
+      await pageB.getByLabel('Nhập lại mật khẩu', { exact: true }).fill(password);
+      await pageB.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
+      await expect(pageB.getByRole('button', { name: 'Bạn bè', exact: true })).toBeVisible({ timeout: 15_000 });
+
+      const regCRes = await request.post(`${gateway}/api/v1/auth/register`, {
+        data: { username: userC, password },
+      });
+      expect(regCRes.status()).toBe(201);
+
+      const loginCRes = await request.post(`${gateway}/api/v1/auth/login`, {
+        data: { username: userC, password },
+      });
+      expect(loginCRes.status()).toBe(200);
+      const { access_token: tokenC } = (await loginCRes.json()) as { access_token: string };
+
+      const lookupARes = await request.get(`${gateway}/api/v1/users/by-username/${encodeURIComponent(userA)}`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+      });
+      expect(lookupARes.status()).toBe(200);
+      const userAInfo = (await lookupARes.json()) as { id: string; username: string };
+
+      const reqCRes = await request.post(`${gateway}/api/v1/friend-requests`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+        data: { recipient_id: userAInfo.id },
+      });
+      expect(reqCRes.status()).toBe(201);
+
+      // userA accepts userC and sends friend request to userB
+      await pageA.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+      const panelA = pageA.locator('.friends-panel');
+      await expect(panelA.getByTestId('incoming-requests-badge')).toHaveText('1', { timeout: 10_000 });
+      await panelA.getByRole('tab', { name: 'Lời mời đã nhận', exact: true }).click();
+      await expect(panelA.getByTestId('request-row')).toContainText(userC);
+      await panelA.getByRole('button', { name: `Chấp nhận lời mời từ ${userC}`, exact: true }).click();
+      await expect(panelA.getByRole('status')).toContainText(`Bạn và @${userC} đã trở thành bạn bè`);
+
+      await panelA.getByRole('tab', { name: 'Tìm bạn', exact: true }).click();
+      await panelA.getByLabel('Username của bạn bè', { exact: true }).fill(userB);
+      await panelA.getByRole('button', { name: 'Tìm kiếm', exact: true }).click();
+      await expect(panelA.locator('.friend-search-result')).toContainText(`@${userB}`);
+      await panelA.getByRole('button', { name: 'Kết bạn', exact: true }).click();
+      await expect(panelA.getByRole('status')).toContainText(`Đã gửi lời mời kết bạn đến @${userB}`);
+
+      // userB accepts userA and returns to Messages
+      await pageB.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+      const panelB = pageB.locator('.friends-panel');
+      await expect(panelB.getByTestId('incoming-requests-badge')).toHaveText('1', { timeout: 10_000 });
+      await panelB.getByRole('tab', { name: 'Lời mời đã nhận', exact: true }).click();
+      await expect(panelB.getByTestId('request-row')).toContainText(userA);
+      await panelB.getByRole('button', { name: `Chấp nhận lời mời từ ${userA}`, exact: true }).click();
+      await expect(panelB.getByRole('status')).toContainText(`Bạn và @${userA} đã trở thành bạn bè`);
+
+      await pageB.getByRole('button', { name: 'Tin nhắn', exact: true }).click();
+      await expect(pageB.locator('.conversation-list')).toContainText(userA, { timeout: 10_000 });
+      const convPanelB = pageB.getByTestId('conversation-panel');
+      if (!(await convPanelB.isVisible())) {
+        await pageB
+          .locator('.conversation-list .conversation-item')
+          .filter({ has: pageB.locator('strong').getByText(userA, { exact: true }) })
+          .click();
+      }
+      await expect(convPanelB).toBeVisible();
+      await expect(convPanelB.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+
+      // userA opens direct conversation with userB first so a second room exists in .conversation-list
+      await panelA.getByRole('tab', { name: 'Bạn bè', exact: true }).click();
+      await pageA.getByRole('button', { name: 'Tải lại danh sách bạn bè hoặc lời mời', exact: true }).click();
+      await expect(panelA.getByRole('button', { name: `Nhắn tin với ${userB}`, exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(panelA.getByTestId('friend-row').filter({ hasText: userC })).toBeVisible({ timeout: 10_000 });
+      await panelA.getByRole('button', { name: `Nhắn tin với ${userB}`, exact: true }).click();
+
+      const convPanelA = pageA.getByTestId('conversation-panel');
+      await expect(convPanelA).toBeVisible();
+      await expect(convPanelA.locator('.chat-heading-title h2')).toHaveText(userB);
+      await expect(convPanelA.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+      const directRoomItemA = pageA
+        .locator('.conversation-list .conversation-item')
+        .filter({ has: pageA.locator('strong').getByText(userB, { exact: true }) });
+      await expect(directRoomItemA).toBeVisible();
+
+      // 2. Create 3-person Group via UI and verify members dialog
+      await pageA.getByTestId('open-create-group').click();
+      const createDialog = pageA.locator('dialog.group-create-dialog');
+      await expect(createDialog).toBeVisible();
+      await createDialog.locator('#group-name').fill('Nhóm Đồ Án Tuần 15');
+
+      const optionB = createDialog.getByTestId('group-friend-option').filter({ hasText: userB });
+      const optionC = createDialog.getByTestId('group-friend-option').filter({ hasText: userC });
+      await expect(optionB).toBeVisible({ timeout: 10_000 });
+      await expect(optionC).toBeVisible({ timeout: 10_000 });
+      await optionB.locator('input[type="checkbox"]').check();
+      await optionC.locator('input[type="checkbox"]').check();
+      await createDialog.getByRole('button', { name: 'Tạo nhóm', exact: true }).click();
+
+      await expect(createDialog).toBeHidden({ timeout: 10_000 });
+      await expect(convPanelA.locator('.chat-heading-title h2')).toHaveText('Nhóm Đồ Án Tuần 15');
+      await expect(convPanelA.locator('.chat-heading-title p')).toHaveText('3 thành viên');
+      await expect(convPanelA.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+
+      await convPanelA.getByTestId('open-group-members').click();
+      const membersDialog = pageA.locator('dialog.group-members-dialog');
+      await expect(membersDialog).toBeVisible();
+      await expect(membersDialog.getByTestId('group-member-row')).toHaveCount(3, { timeout: 10_000 });
+      await expect(membersDialog).toContainText(userA);
+      await expect(membersDialog).toContainText(userB);
+      await expect(membersDialog).toContainText(userC);
+      await membersDialog.getByRole('button', { name: 'Đóng danh sách thành viên', exact: true }).click();
+      await expect(membersDialog).toBeHidden();
+
+      // 3. Vietnamese diacritic message search
+      const draftA = convPanelA.getByLabel('Tin nhắn', { exact: true });
+      await draftA.fill('Báo cáo kiến trúc hướng dịch vụ tuần 15');
+      await draftA.press('Enter');
+      await draftA.fill('Tin thảo luận thông thường');
+      await draftA.press('Enter');
+      await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message')).toHaveCount(2, { timeout: 10_000 });
+
+      const groupRoomItemB = pageB
+        .locator('.conversation-list .conversation-item')
+        .filter({ has: pageB.locator('strong').getByText('Nhóm Đồ Án Tuần 15', { exact: true }) });
+      await expect(groupRoomItemB).toBeVisible({ timeout: 15_000 });
+      await groupRoomItemB.click();
+
+      await expect(convPanelB.locator('.chat-heading-title h2')).toHaveText('Nhóm Đồ Án Tuần 15');
+      await expect(convPanelB.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message')).toHaveCount(2, { timeout: 10_000 });
+      await expect(convPanelB.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Báo cáo kiến trúc hướng dịch vụ tuần 15');
+      await expect(convPanelB.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Tin thảo luận thông thường');
+
+      await convPanelB.getByTestId('toggle-message-search').click();
+      const searchInputB = convPanelB.getByLabel('Từ khóa tìm kiếm tin nhắn', { exact: true });
+      await searchInputB.fill('kiến trúc hướng dịch vụ');
+      await convPanelB.getByTestId('submit-message-search').click();
+      await expect(convPanelB.getByTestId('message-search-item')).toHaveCount(1, { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message-search-item')).toContainText('Báo cáo kiến trúc hướng dịch vụ tuần 15');
+
+      await searchInputB.fill('kien truc');
+      await convPanelB.getByTestId('submit-message-search').click();
+      await expect(convPanelB.getByText('Không tìm thấy tin nhắn phù hợp.', { exact: true })).toBeVisible({ timeout: 10_000 });
+      await convPanelB.getByRole('button', { name: 'Đóng tìm kiếm tin nhắn', exact: true }).click();
+      await expect(convPanelB.getByRole('search', { name: 'Tìm kiếm tin nhắn' })).toBeHidden();
+
+      // 4. File upload/download & voice-recorder audio upload/playback
+      await convPanelA.getByTestId('file-upload-input').setInputFiles({
+        name: 'tai-lieu-soa.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Tài liệu kiểm thử tuần 15', 'utf-8'),
+      });
+      await expect(convPanelA.getByTestId('file-attachment')).toContainText('tai-lieu-soa.txt', { timeout: 15_000 });
+      await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 15_000 });
+
+      await expect(convPanelB.getByTestId('file-attachment')).toContainText('tai-lieu-soa.txt', { timeout: 15_000 });
+      const downloadPromise = pageB.waitForEvent('download');
+      await convPanelB.getByTestId('file-download-button').click();
+      const download = await downloadPromise;
+      expect(download.suggestedFilename()).toBe('tai-lieu-soa.txt');
+
+      await convPanelA.getByTestId('voice-record-button').click();
+      await expect(convPanelA.getByTestId('voice-recording-bar')).toBeVisible({ timeout: 5_000 });
+      await pageA.waitForTimeout(800);
+      await convPanelA.getByTestId('send-recording-button').click();
+      await expect(convPanelA.getByTestId('voice-recording-bar')).toBeHidden({ timeout: 5_000 });
+      await expect(convPanelA.getByTestId('audio-attachment')).toBeVisible({ timeout: 15_000 });
+      await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 15_000 });
+
+      await expect(convPanelB.getByTestId('audio-attachment')).toBeVisible({ timeout: 15_000 });
+      await expect(convPanelB.getByTestId('audio-player')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+
+      // 5. Text-to-Speech (TTS) & immediate stop on conversation switch
+      await convPanelA.getByTestId('tts-toggle').click();
+      await expect(convPanelA.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+      expect(
+        await pageA.evaluate(() => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState.spoken),
+      ).toEqual([]);
+
+      await draftA.fill('Tin của chính A không tự đọc');
+      await draftA.press('Enter');
+      await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message')).toHaveCount(5, { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message')).toHaveCount(5, { timeout: 10_000 });
+      expect(
+        await pageA.evaluate(() => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState.spoken),
+      ).toEqual([]);
+
+      const cancelCountBeforeSwitch = await pageA.evaluate(
+        () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState.cancelCount,
+      );
+
+      const draftB = convPanelB.getByLabel('Tin nhắn', { exact: true });
+      await draftB.fill('Thông báo mới đọc thành tiếng một lần');
+      await draftB.press('Enter');
+      await expect(convPanelA.getByTestId('message')).toHaveCount(6, { timeout: 10_000 });
+      await expect(convPanelA.locator('[data-testid="message"]').last()).toContainText(
+        'Thông báo mới đọc thành tiếng một lần',
+      );
+
+      await expect
+        .poll(() =>
+          pageA.evaluate(() => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState),
+        )
+        .toEqual({
+          spoken: [{ text: 'Thông báo mới đọc thành tiếng một lần', lang: 'vi-VN', voiceLang: 'vi-VN' }],
+          cancelCount: cancelCountBeforeSwitch,
+          speaking: true,
+        });
+
+      await directRoomItemA.click();
+      await expect(convPanelA.locator('.chat-heading-title h2')).toHaveText(userB);
+
+      const afterSwitchTts = await pageA.evaluate(
+        () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
+      );
+      expect(afterSwitchTts.speaking).toBe(false);
+      expect(afterSwitchTts.cancelCount).toBeGreaterThanOrEqual(1);
+      expect(afterSwitchTts.cancelCount).toBeGreaterThan(cancelCountBeforeSwitch);
+
+      const groupRoomItemA = pageA
+        .locator('.conversation-list .conversation-item')
+        .filter({ has: pageA.locator('strong').getByText('Nhóm Đồ Án Tuần 15', { exact: true }) });
+      await groupRoomItemA.click();
+      await expect(convPanelA.locator('.chat-heading-title h2')).toHaveText('Nhóm Đồ Án Tuần 15');
+      await expect(convPanelA.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+      await expect(convPanelA.getByTestId('message')).toHaveCount(6, { timeout: 10_000 });
+
+      const afterReopenTts = await pageA.evaluate(
+        () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
+      );
+      expect(afterReopenTts.spoken).toHaveLength(1);
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
+  });
 });
