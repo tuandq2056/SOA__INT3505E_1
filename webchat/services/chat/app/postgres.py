@@ -98,6 +98,16 @@ class Postgres:
     async def read_state(self, room, user_id):
         return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
 
+    async def peer_read_receipt(self, room, user_id):
+        val = await self.pool.fetchval(
+            """SELECT COALESCE(MAX(last_read_seq), 0)
+               FROM chat.read_markers
+               WHERE conversation_id = $1 AND user_id <> $2""",
+            room,
+            user_id,
+        )
+        return {"peer_last_read_seq": int(val or 0)}
+
     async def open_conversation(self, room, user_id, visit_id):
         async with self.pool.acquire() as db, db.transaction():
             await db.execute("""INSERT INTO chat.conversation_counter (conversation_id) VALUES ($1)
