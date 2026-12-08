@@ -164,6 +164,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
   const requests = useRef(new Map<string, AbortController>());
   const leaveTimers = useRef(new Map<string, number>());
   const autoReplayedVisits = useRef(new Set<string>());
+  const autoSpokenMessages = useRef(new Set<string>());
 
   useEffect(() => {
     const timers = leaveTimers.current;
@@ -443,7 +444,9 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         },
         onLiveMessage: message => {
           if (generation.current !== version) return;
-          playbackController.enqueueMessage(message);
+          if (playbackController.enqueueMessage(message)) {
+            autoSpokenMessages.current.add(message.id);
+          }
         },
         onReadUpdate: event => {
           if (generation.current !== version || event.readerId === user.id) return;
@@ -626,7 +629,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
         }
       }
     }
-  }, [accessToken, connection.conversationId, connection.status, startRequest, update]);
+  }, [accessToken, clearUnreadVisit, connection.conversationId, connection.status, startRequest, update]);
 
   const clearUploadError = useCallback((id: string) => {
     update(id, previous => (previous.uploadError ? { ...previous, uploadError: '' } : previous));
@@ -648,10 +651,18 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
             autoReplayedVisits.current.delete(key);
           }
         }
+        if (record) {
+          for (const item of record.messages) {
+            autoSpokenMessages.current.delete(item.id);
+          }
+        }
       } else if (record) {
         const collected = collectUnreadPeerMessages(record, user.id);
         if (collected) {
           autoReplayedVisits.current.add(`${id}:${collected.replayKey}`);
+          for (const item of collected.messages) {
+            autoSpokenMessages.current.add(item.id);
+          }
           playback.current?.enqueueUnreadMessages(collected.messages);
         }
       }
@@ -787,7 +798,12 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     const visitKey = `${id}:${collected.replayKey}`;
     if (autoReplayedVisits.current.has(visitKey)) return;
     autoReplayedVisits.current.add(visitKey);
-    playback.current?.enqueueUnreadMessages(collected.messages);
+    const unplayed = collected.messages.filter(message => !autoSpokenMessages.current.has(message.id));
+    if (unplayed.length === 0) return;
+    for (const message of unplayed) {
+      autoSpokenMessages.current.add(message.id);
+    }
+    playback.current?.enqueueUnreadMessages(unplayed);
   }, [activeConversationId, activeRecord, user]);
 
   useEffect(() => {
