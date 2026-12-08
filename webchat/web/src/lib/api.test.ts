@@ -123,4 +123,28 @@ describe('API contract', () => {
     expect(fetch.mock.calls[0][0]).toBe(`${apiBaseUrl}/api/v1/conversations/conversation%20%2F1/messages?after_seq=0&through_seq=12&limit=30`)
     expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
   })
+
+  it('reads and updates v2 profile display_name independently from username and user id', async () => {
+    const profile = {
+      id: 'user-1',
+      username: 'long_4821',
+      display_name: 'Hoàng Long',
+      auth_provider: 'google',
+      created_at: '2026-04-01T10:00:00Z',
+    }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(profile)))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...profile, display_name: 'Long Mới' })))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(api.getMeV2('tok')).resolves.toEqual(profile)
+    expect(fetch.mock.calls[0][0]).toBe(`${apiBaseUrl}/api/v2/users/me`)
+
+    await expect(api.updateProfileV2('tok', 'Long Mới')).resolves.toEqual({ ...profile, display_name: 'Long Mới' })
+    expect(fetch.mock.calls[1][0]).toBe(`${apiBaseUrl}/api/v2/users/me`)
+    expect(fetch.mock.calls[1][1]).toMatchObject({
+      method: 'PATCH',
+      body: JSON.stringify({ display_name: 'Long Mới' }),
+    })
+  })
 })

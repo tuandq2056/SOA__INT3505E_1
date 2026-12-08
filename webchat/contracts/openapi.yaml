@@ -49,7 +49,7 @@ paths:
             examples:
               long:
                 summary: Long registers
-                value: { username: long, password: example123 }
+                value: { username: long, password: example123, display_name: Long }
       responses:
         '201':
           description: Created
@@ -174,10 +174,10 @@ paths:
     get:
       tags: [Identity]
       operationId: getMeV2
-      summary: The authenticated user (v2 profile with provider and creation timestamp)
+      summary: The authenticated user (v2 profile with display_name, provider, and creation timestamp)
       description: |
-        Successor to `GET /api/v1/users/me`. Extends the response with `auth_provider` (`local` or
-        `google`) and `created_at` (RFC 3339 UTC).
+        Successor to `GET /api/v1/users/me`. Extends the response with mutable non-unique `display_name`,
+        `auth_provider` (`local` or `google`), and `created_at` (RFC 3339 UTC).
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -191,10 +191,48 @@ paths:
                   value:
                     id: a1000000-0000-4000-8000-000000000001
                     username: long
+                    display_name: Long
                     auth_provider: local
                     created_at: '2026-04-01T10:00:00Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+    patch:
+      tags: [Identity]
+      operationId: updateMeV2
+      summary: Update the authenticated user's profile (display_name)
+      description: Updates the caller's mutable, non-unique `display_name` while keeping `id` (user_id) and `username` unchanged.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProfileV2Request' }
+            examples:
+              rename:
+                summary: Update display_name to a non-unique human-friendly name
+                value: { display_name: Hoàng Long }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicUserV2' }
+              examples:
+                longUpdated:
+                  summary: Updated v2 profile for Long
+                  value:
+                    id: a1000000-0000-4000-8000-000000000001
+                    username: long
+                    display_name: Hoàng Long
+                    auth_provider: local
+                    created_at: '2026-04-01T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/users/by-username/{username}:
     get:
@@ -1626,6 +1664,11 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Optional mutable non-unique display name. Defaults to normalized username when omitted.
 
     LoginRequest:
       type: object
@@ -1654,12 +1697,26 @@ components:
     PublicUserV2:
       type: object
       additionalProperties: false
-      required: [id, username, auth_provider, created_at]
+      required: [id, username, display_name, auth_provider, created_at]
       properties:
         id: { type: string, format: uuid }
         username: { type: string }
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 64
         auth_provider: { type: string, enum: [local, google] }
         created_at: { type: string, format: date-time }
+
+    UpdateProfileV2Request:
+      type: object
+      additionalProperties: false
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 64
 
     TokenResponse:
       type: object

@@ -202,4 +202,28 @@ describe('authentication lifecycle', () => {
     expect(result.current.sessionMessage).toContain('hết hạn')
     expect(sessionStorage.getItem(sessionKey)).toBeNull()
   })
+
+  it('updates display_name via v2 profile endpoint and stores profile state', async () => {
+    const updatedV2 = {
+      id: 'canonical-user-id',
+      username: 'long',
+      display_name: 'Hoàng Long',
+      auth_provider: 'local',
+      created_at: '2026-04-01T10:00:00Z',
+    }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response(token()))
+      .mockResolvedValueOnce(response(currentUser))
+      .mockResolvedValueOnce(response(updatedV2))
+    vi.stubGlobal('fetch', fetch)
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await act(async () => { await result.current.login(credentials) })
+    await act(async () => {
+      const saved = await result.current.updateDisplayName('Hoàng Long')
+      expect(saved).toEqual(updatedV2)
+    })
+    expect(result.current.profile).toEqual(updatedV2)
+    expect(fetch.mock.calls[2][0]).toMatch(/\/api\/v2\/users\/me$/)
+    expect(fetch.mock.calls[2][1].method).toBe('PATCH')
+  })
 })

@@ -16,6 +16,7 @@ from app.application.use_cases import (
     LoginUserUseCase,
     LookupUserByUsernameUseCase,
     RegisterUserUseCase,
+    UpdateProfileUseCase,
 )
 from app.config import Settings
 from app.db import Base
@@ -30,11 +31,18 @@ class InMemoryUserRepository:
         self._by_id: dict[str, UserRecord] = {}
         self._by_username: dict[str, UserRecord] = {}
 
-    async def create_user(self, username: str, password_hash: str) -> UserRecord:
+    async def create_user(
+        self, username: str, password_hash: str, display_name: str | None = None
+    ) -> UserRecord:
         key = username.lower()
         if key in self._by_username:
             raise DomainError("USERNAME_TAKEN", "Username đã được sử dụng.", 409)
-        user = UserRecord(id=str(uuid.uuid4()), username=key, password_hash=password_hash)
+        user = UserRecord(
+            id=str(uuid.uuid4()),
+            username=key,
+            password_hash=password_hash,
+            display_name=display_name or key,
+        )
         self._by_id[user.id] = user
         self._by_username[key] = user
         return user
@@ -44,6 +52,23 @@ class InMemoryUserRepository:
 
     async def get_by_id(self, user_id: str) -> UserRecord | None:
         return self._by_id.get(user_id)
+
+    async def update_display_name(
+        self, user_id: str, display_name: str
+    ) -> UserRecord | None:
+        existing = self._by_id.get(user_id)
+        if existing is None:
+            return None
+        updated = UserRecord(
+            id=existing.id,
+            username=existing.username,
+            password_hash=existing.password_hash,
+            display_name=display_name,
+            created_at=existing.created_at,
+        )
+        self._by_id[user_id] = updated
+        self._by_username[existing.username] = updated
+        return updated
 
 
 async def test_idn1_and_idn2_use_cases_with_in_memory_adapter() -> None:
@@ -58,17 +83,24 @@ async def test_idn1_and_idn2_use_cases_with_in_memory_adapter() -> None:
 
     # IDN1: Register + Login
     register = RegisterUserUseCase(repo, hasher)
-    created = await register.execute("Tuan_01", "secret1234")
+    created = await register.execute("Tuan_01", "secret1234", display_name="Tuấn Nguyễn")
     assert created.username == "tuan_01"
+    assert created.display_name == "Tuấn Nguyễn"
 
     login = LoginUserUseCase(repo, hasher, tokens)
     session = await login.execute("tuan_01", "secret1234")
     assert session.token_type == "Bearer"
     assert session.user.id == created.id
 
-    # IDN2: GetCurrentUser, LookupUserByUsername, InternalGetUser
+    # IDN2: GetCurrentUser, UpdateProfileUseCase, LookupUserByUsername, InternalGetUser
     me = await GetCurrentUserUseCase(repo, tokens).execute(session.access_token)
     assert me.id == created.id
+
+    updated = await UpdateProfileUseCase(repo).execute(created.id, "  Anh Tuấn  ")
+    assert updated.display_name == "Anh Tuấn"
+    with pytest.raises(DomainError) as missing_user:
+        await UpdateProfileUseCase(repo).execute("non-existent-id", "Valid")
+    assert missing_user.value.code == "UNAUTHENTICATED"
 
     found = await LookupUserByUsernameUseCase(repo).execute("TUAN_01")
     assert found.id == created.id
@@ -93,6 +125,10 @@ async def test_postgres_repository_adapter_crud_and_collision(tmp_path: Path) ->
         assert (await adapter.get_by_id(user.id)) == user
         assert (await adapter.get_by_username("bad\x00user")) is None
         assert (await adapter.get_by_id("bad\x00id")) is None
+        assert (await adapter.update_display_name("bad\x00id", "Name")) is None
+        assert (await adapter.update_display_name(str(uuid.uuid4()), "Name")) is None
+        updated = await adapter.update_display_name(user.id, "Adapter Display")
+        assert updated is not None and updated.display_name == "Adapter Display"
 
         with pytest.raises(DomainError) as conflict:
             await adapter.create_user("adapter_user", hasher.hash_password("example123"))

@@ -16,6 +16,7 @@ import { useConversationChat } from '../chat/useConversationChat';
 import { AttachmentMessage } from './AttachmentMessage';
 import { AddGroupMembersDialog } from './AddGroupMembersDialog';
 import { Icon } from './Icon';
+import { UserNameTag } from './UserIdentity';
 import '../chat.css';
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
@@ -1114,7 +1115,7 @@ export function ConversationPanel({
         </button>
         <PersonAvatar name={name} />
         <div className="chat-heading-title">
-          <h2>{name}</h2>
+          <h2>{conversation.type === 'direct' ? <UserNameTag username={conversation.peer.username} /> : name}</h2>
           <p>
             {conversation.type === 'direct'
               ? `@${conversation.peer.username} · Trò chuyện riêng`
@@ -1659,7 +1660,7 @@ export function ConversationPanel({
                   >
                     {!own && <PersonAvatar name={message.sender.username} />}
                     <div className="message-bubble">
-                      {!own && <span className="message-sender">{message.sender.username}</span>}
+                      {!own && <span className="message-sender"><UserNameTag username={message.sender.username} /></span>}
                       {message.content.type === 'text' ? (
                         <p>{message.content.text}</p>
                       ) : (
@@ -1672,7 +1673,7 @@ export function ConversationPanel({
                         />
                       )}
                       <div className="message-meta">
-                        <span>{own ? 'Bạn' : message.sender.username}</span>
+                        <span>{own ? 'Bạn' : <UserNameTag username={message.sender.username} />}</span>
                         {validDate && (
                           <time dateTime={message.created_at}>
                             {date.toLocaleTimeString('vi-VN', {

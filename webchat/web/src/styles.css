@@ -1544,6 +1544,59 @@ svg {
   overflow-wrap:anywhere
 }
 
+.profile-userid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: .78rem !important;
+  user-select: all;
+}
+
+.profile-edit-form {
+  margin-top: 20px;
+  text-align: left;
+}
+
+.profile-edit-label {
+  display: block;
+  font-size: .78rem;
+  font-weight: 600;
+  color: #5b7186;
+  margin-bottom: 6px;
+}
+
+.profile-edit-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-edit-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: .92rem;
+  color: #263747;
+  background: #fff;
+}
+
+.profile-save-button {
+  height: 40px;
+  padding: 0 16px;
+  flex-shrink: 0;
+}
+
+.profile-feedback {
+  margin-top: 6px;
+}
+
+.profile-saved {
+  margin-top: 6px;
+  font-size: .8rem;
+  color: #1f7a4c;
+}
+
 .logout-profile {
   width:100%;
   margin-top:25px;
@@ -2184,4 +2237,21 @@ svg {
     transition:none!important;
     scroll-behavior:auto!important
   }
+}
+
+.user-name-tag {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.user-tag {
+  font-size: 0.78em;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  background: rgba(100, 116, 139, 0.12);
+  padding: 1px 6px;
+  border-radius: 6px;
+  letter-spacing: 0.01em;
 }

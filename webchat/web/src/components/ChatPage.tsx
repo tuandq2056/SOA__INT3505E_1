@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { api, errorMessage, isAbortError } from '../lib/api';
-import type { Conversation, PublicUser } from '../lib/api';
+import type { Conversation, PublicUser, PublicUserV2 } from '../lib/api';
 import { Brand } from './Brand';
 import { Icon } from './Icon';
 import { FriendsPanel } from './FriendsPanel';
@@ -9,6 +9,7 @@ import { ConversationPanel } from './ConversationPanel';
 import { CreateGroupDialog } from './CreateGroupDialog';
 import { countUnreadMessages } from '../chat/messageState';
 import { ChatRuntimeProvider, useChatRuntime } from '../chat/useConversationChat';
+import { matchesUserQuery, UserNameTag } from './UserIdentity';
 
 function conversationName(conversation: Conversation) {
   return conversation.type === 'direct' ? conversation.peer.username : conversation.name;
@@ -60,17 +61,82 @@ function ErrorNotice({ message, retry }: { message: string; retry?: () => void }
   return <div className="notice error-notice" role="alert"><Icon name="alert" size={20} /><div><span>{message}</span>{retry && <button className="text-button" onClick={retry}>Thử lại</button>}</div></div>;
 }
 
-function ProfileDialog({ user, onClose, onLogout }: { user: PublicUser; onClose: () => void; onLogout: () => void }) {
+function ProfileDialog({
+  user,
+  profile,
+  onSaveDisplayName,
+  onClose,
+  onLogout,
+}: {
+  user: PublicUser;
+  profile: PublicUserV2 | null;
+  onSaveDisplayName: (displayName: string) => Promise<PublicUserV2>;
+  onClose: () => void;
+  onLogout: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
+  const currentDisplayName = profile?.display_name || user.username;
+  const [draftName, setDraftName] = useState(currentDisplayName);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [savedNotice, setSavedNotice] = useState('');
+
   useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => { setDraftName(currentDisplayName); }, [currentDisplayName]);
+
+  async function saveName(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const cleaned = draftName.trim();
+    if (!cleaned || [...cleaned].length > 64) {
+      setSaveError('Tên hiển thị cần có 1–64 ký tự.');
+      setSavedNotice('');
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    setSavedNotice('');
+    try {
+      await onSaveDisplayName(cleaned);
+      setSavedNotice('Đã cập nhật tên hiển thị.');
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : 'Không thể cập nhật tên hiển thị.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return <dialog ref={ref} className="profile-dialog" aria-labelledby="profile-heading" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <button className="icon-button dialog-close" aria-label="Đóng thông tin tài khoản" onClick={onClose}><Icon name="close" /></button>
-    <Avatar name={user.username} large /><h2 id="profile-heading">Tài khoản của bạn</h2><p className="profile-username">@{user.username}</p><div className="profile-detail"><Icon name="user" /><span>Tên đăng nhập<strong>{user.username}</strong></span></div><button className="secondary-button logout-profile" onClick={onLogout}><Icon name="logout" size={19} />Đăng xuất</button>
+    <Avatar name={currentDisplayName} large />
+    <h2 id="profile-heading">{currentDisplayName}</h2>
+    <p className="profile-username">@{user.username}</p>
+    <form className="profile-edit-form" onSubmit={saveName}>
+      <label className="profile-edit-label" htmlFor="profile-display-name">Tên hiển thị</label>
+      <div className="profile-edit-row">
+        <input
+          id="profile-display-name"
+          name="display_name"
+          maxLength={64}
+          value={draftName}
+          onChange={event => { setDraftName(event.target.value); setSaveError(''); setSavedNotice(''); }}
+          disabled={saving}
+          placeholder="Nhập tên hiển thị"
+        />
+        <button className="primary-button profile-save-button" type="submit" disabled={saving || draftName.trim() === currentDisplayName}>
+          {saving ? 'Đang lưu…' : 'Lưu'}
+        </button>
+      </div>
+      {saveError && <p className="field-error profile-feedback" role="alert">{saveError}</p>}
+      {savedNotice && <p className="profile-saved" role="status">{savedNotice}</p>}
+    </form>
+    <div className="profile-detail"><Icon name="user" /><span>User ID (định danh duy nhất)<strong className="profile-userid">{user.id}</strong></span></div>
+    <button className="secondary-button logout-profile" onClick={onLogout}><Icon name="logout" size={19} />Đăng xuất</button>
   </dialog>;
 }
 
 function ChatWorkspace() {
-  const { user, accessToken, logout } = useAuth();
+  const { user, profile, accessToken, setProfile, updateDisplayName, logout } = useAuth();
   const runtime = useChatRuntime();
   const { ensureConversations } = runtime;
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -118,6 +184,15 @@ function ChatWorkspace() {
     if (!accessToken) return;
     silentListController.current?.abort();
     silentListController.current = null;
+    const controller = new AbortController();
+    void api.getMeV2(accessToken, controller.signal)
+      .then(v2 => { if (!controller.signal.aborted) setProfile(v2); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [accessToken, setProfile]);
+
+  useEffect(() => {
+    if (!accessToken) return;
     const controller = new AbortController();
     listRequest.current?.abort(); listRequest.current = controller;
     listLoadingRef.current = true;
@@ -250,6 +325,7 @@ function ChatWorkspace() {
   }
 
   if (!user) return null;
+  const selfDisplayName = profile?.display_name || user.username;
   const totalUnreadMessages = conversations.reduce((sum, conversation) => {
     if (workspaceView === 'messages' && selectedId === conversation.id) return sum;
     return sum + countUnreadMessages(runtime.conversations[conversation.id], user.id);
@@ -257,10 +333,14 @@ function ChatWorkspace() {
   const lastActivity = (conversation: Conversation) =>
     Date.parse(runtime.conversations[conversation.id]?.messages.at(-1)?.created_at ?? conversation.created_at) || 0;
   const filtered = conversations
-    .filter(conversation => conversationName(conversation).toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))
+    .filter(conversation => (
+      conversation.type === 'direct'
+        ? matchesUserQuery(conversation.peer.username, search)
+        : conversation.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi'))
+    ))
     .sort((a, b) => lastActivity(b) - lastActivity(a));
   return <main className={`chat-app ${mobileOpen || workspaceView === 'friends' ? 'chat-mobile-open' : ''}`}>
-    <nav className="nav-rail" aria-label="Điều hướng chính"><Brand compact /><div className="nav-rail-main"><button className={`rail-button ${workspaceView === 'messages' ? 'active' : ''}`} aria-label="Tin nhắn" aria-current={workspaceView === 'messages' ? 'page' : undefined} onClick={() => { setWorkspaceView('messages'); setMobileOpen(false); }}><Icon name="chat" size={25} /><span>Tin nhắn</span>{totalUnreadMessages > 0 && <span className="nav-badge" data-testid="nav-messages-badge" aria-hidden="true">{totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}</span>}</button><button className={`rail-button ${workspaceView === 'friends' ? 'active' : ''}`} aria-label="Bạn bè" aria-current={workspaceView === 'friends' ? 'page' : undefined} onClick={() => setWorkspaceView('friends')}><Icon name="users" size={25} /><span>Bạn bè</span>{incomingCount > 0 && <span className="nav-badge" data-testid="nav-friends-badge" aria-hidden="true">{incomingCount > 99 ? '99+' : incomingCount}</span>}</button></div><div className="nav-rail-bottom"><button className="rail-button" aria-label="Tài khoản của bạn" onClick={() => setProfileOpen(true)}><Avatar name={user.username} /></button><button className="rail-button" aria-label="Đăng xuất" onClick={logout}><Icon name="logout" /></button></div></nav>
+    <nav className="nav-rail" aria-label="Điều hướng chính"><Brand compact /><div className="nav-rail-main"><button className={`rail-button ${workspaceView === 'messages' ? 'active' : ''}`} aria-label="Tin nhắn" aria-current={workspaceView === 'messages' ? 'page' : undefined} onClick={() => { setWorkspaceView('messages'); setMobileOpen(false); }}><Icon name="chat" size={25} /><span>Tin nhắn</span>{totalUnreadMessages > 0 && <span className="nav-badge" data-testid="nav-messages-badge" aria-hidden="true">{totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}</span>}</button><button className={`rail-button ${workspaceView === 'friends' ? 'active' : ''}`} aria-label="Bạn bè" aria-current={workspaceView === 'friends' ? 'page' : undefined} onClick={() => setWorkspaceView('friends')}><Icon name="users" size={25} /><span>Bạn bè</span>{incomingCount > 0 && <span className="nav-badge" data-testid="nav-friends-badge" aria-hidden="true">{incomingCount > 99 ? '99+' : incomingCount}</span>}</button></div><div className="nav-rail-bottom"><button className="rail-button" aria-label="Tài khoản của bạn" onClick={() => setProfileOpen(true)}><Avatar name={selfDisplayName} /></button><button className="rail-button" aria-label="Đăng xuất" onClick={logout}><Icon name="logout" /></button></div></nav>
     <aside className="chat-sidebar" aria-label="Danh sách trò chuyện">
       <header className="sidebar-heading">
         <div>
@@ -317,7 +397,7 @@ function ChatWorkspace() {
             >
               <Avatar name={conversationName(conversation)} />
               <span className="conversation-copy">
-                <strong>{conversationName(conversation)}</strong>
+                <strong>{conversation.type === 'direct' ? <UserNameTag username={conversation.peer.username} /> : conversation.name}</strong>
                 <span>{previewText}</span>
               </span>
               {unreadCount > 0 ? (
@@ -333,7 +413,7 @@ function ChatWorkspace() {
         {!listLoading && !listError && !filtered.length && <div className="sidebar-empty"><Icon name={search ? 'search' : 'chat'} size={30} /><strong>{search ? 'Chưa tìm thấy cuộc trò chuyện' : 'Những câu chuyện đang chờ bạn'}</strong><p>{search ? 'Thử tìm bằng một tên khác nhé.' : 'Các cuộc trò chuyện của bạn sẽ xuất hiện tại đây.'}</p></div>}
         {!listLoading && cursor && <button className="text-button load-conversations" disabled={pagingList} onClick={loadMoreConversations}>{pagingList ? 'Đang tải…' : 'Xem thêm cuộc trò chuyện'}</button>}
       </div>
-      <button className="sidebar-account" onClick={() => setProfileOpen(true)}><Avatar name={user.username} /><span><strong>{user.username}</strong><span>Tài khoản của bạn</span></span><Icon name="user" size={19} /></button>
+      <button className="sidebar-account" onClick={() => setProfileOpen(true)}><Avatar name={selfDisplayName} /><span><strong>{selfDisplayName}</strong><span>@{user.username}</span></span><Icon name="user" size={19} /></button>
     </aside>
     <section className="chat-panel" aria-label={workspaceView === 'friends' ? 'Bạn bè' : selected ? `Cuộc trò chuyện với ${conversationName(selected)}` : 'Cuộc trò chuyện'}>
       {workspaceView === 'friends' ? <>
@@ -345,7 +425,7 @@ function ChatWorkspace() {
         />
       </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} onConversationUpdated={registerConversation} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
     </section>
-    {profileOpen && <ProfileDialog user={user} onClose={() => setProfileOpen(false)} onLogout={logout} />}
+    {profileOpen && <ProfileDialog user={user} profile={profile} onSaveDisplayName={updateDisplayName} onClose={() => setProfileOpen(false)} onLogout={logout} />}
     {createGroupOpen && accessToken && (
       <CreateGroupDialog
         accessToken={accessToken}

@@ -28,3 +28,23 @@ def validate_password(password: str) -> str:
             fields=[ErrorFieldDetail(field="password", reason="invalid_length")],
         )
     return password
+
+
+def validate_display_name(display_name: str) -> str:
+    """Validate mutable display_name (1..64 stripped chars, no NUL bytes)."""
+    if "\x00" in display_name:
+        raise DomainError(
+            code="VALIDATION_ERROR",
+            message="Dữ liệu không hợp lệ.",
+            status_code=422,
+            fields=[ErrorFieldDetail(field="display_name", reason="invalid_format")],
+        )
+    cleaned = display_name.strip()
+    if len(cleaned) < 1 or len(cleaned) > 64:
+        raise DomainError(
+            code="VALIDATION_ERROR",
+            message="Dữ liệu không hợp lệ.",
+            status_code=422,
+            fields=[ErrorFieldDetail(field="display_name", reason="invalid_length")],
+        )
+    return cleaned

@@ -3,9 +3,18 @@ export interface PublicUser {
   username: string
 }
 
+export interface PublicUserV2 {
+  id: string
+  username: string
+  display_name: string
+  auth_provider: 'local' | 'google'
+  created_at: string
+}
+
 export interface Credentials {
   username: string
   password: string
+  display_name?: string
 }
 
 export interface TokenResponse {
@@ -220,6 +229,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler): () => void
 
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  apiVersion?: 'v1' | 'v2'
   body?: unknown
   accessToken?: string
   headers?: Record<string, string>
@@ -258,10 +268,10 @@ async function readErrorResponse(response: Response, signal?: AbortSignal): Prom
 
 async function request<T>(
   path: string,
-  { method = 'GET', body, accessToken, headers, signal }: RequestOptions = {},
+  { method = 'GET', apiVersion = 'v1', body, accessToken, headers, signal }: RequestOptions = {},
 ): Promise<T> {
   const isFormData = body instanceof FormData
-  const response = await fetchApi(`${apiBaseUrl}/api/v1${path}`, {
+  const response = await fetchApi(`${apiBaseUrl}/api/${apiVersion}${path}`, {
     method,
     headers: {
       Accept: 'application/json',
@@ -344,6 +354,30 @@ export const api = {
 
   async getMe(accessToken: string, signal?: AbortSignal): Promise<PublicUser> {
     return validateUser(await request<PublicUser>('/users/me', { accessToken, signal }))
+  },
+
+  async getMeV2(accessToken: string, signal?: AbortSignal): Promise<PublicUserV2> {
+    const profile = await request<PublicUserV2>('/users/me', { apiVersion: 'v2', accessToken, signal })
+    validateUser(profile)
+    if (typeof profile.display_name !== 'string' || !profile.display_name) {
+      throw new ApiError('INVALID_RESPONSE')
+    }
+    return profile
+  },
+
+  async updateProfileV2(accessToken: string, displayName: string, signal?: AbortSignal): Promise<PublicUserV2> {
+    const profile = await request<PublicUserV2>('/users/me', {
+      method: 'PATCH',
+      apiVersion: 'v2',
+      body: { display_name: displayName },
+      accessToken,
+      signal,
+    })
+    validateUser(profile)
+    if (typeof profile.display_name !== 'string' || !profile.display_name) {
+      throw new ApiError('INVALID_RESPONSE')
+    }
+    return profile
   },
 
   async getUserByUsername(accessToken: string, username: string, signal?: AbortSignal): Promise<PublicUser> {

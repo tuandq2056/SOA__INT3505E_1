@@ -58,10 +58,10 @@ def _safe_json_body(body: Any) -> str:
 def _safe_path_segment(value: Any, fallback: str = "fuzz_user") -> str:
     if isinstance(value, NotSet) or value is None:
         return fallback
-    raw = str(value).strip() or fallback
+    raw = (str(value).strip() or fallback)[:20]
     # Keep URL path syntactically valid for HTTP client while preserving fuzz characters encoded
     encoded = quote(raw, safe="")
-    return encoded[:64] if encoded else fallback
+    return encoded or fallback
 
 
 def generate_dataset(count: int, seed: int) -> list[dict[str, Any]]:

@@ -26,7 +26,7 @@ from app.domain.ports import (
     UserRepositoryPort,
 )
 from app.domain.security import generate_oauth_token, generate_pkce_pair, sign_jwt, verify_jwt
-from app.domain.validation import normalize_username, validate_password
+from app.domain.validation import normalize_username, validate_display_name, validate_password
 
 _auth_logger = logging.getLogger("identity.auth")
 
@@ -52,11 +52,25 @@ class RegisterUserUseCase:
         self._repo = repo
         self._hasher = hasher
 
-    async def execute(self, username: str, password: str) -> UserRecord:
+    async def execute(
+        self,
+        username: str,
+        password: str,
+        display_name: str | None = None,
+    ) -> UserRecord:
         normalized = normalize_username(username)
         validated_password = validate_password(password)
+        resolved_display_name = (
+            validate_display_name(display_name)
+            if display_name is not None
+            else normalized
+        )
         password_hash = await asyncio.to_thread(self._hasher.hash_password, validated_password)
-        return await self._repo.create_user(username=normalized, password_hash=password_hash)
+        return await self._repo.create_user(
+            username=normalized,
+            password_hash=password_hash,
+            display_name=resolved_display_name,
+        )
 
 
 class LoginUserUseCase:
@@ -294,7 +308,8 @@ def _derive_google_username(email: str) -> str:
     base = (cleaned or "user")[:24]
     if len(base) < 3:
         base = f"user_{base}".strip("_")
-    return f"{base}_{secrets.token_hex(3)}"[:32]
+    tag = 1000 + secrets.randbelow(9000)
+    return f"{base}_{tag}"[:32]
 
 
 class GoogleOAuthUseCase:
@@ -435,13 +450,25 @@ class GoogleOAuthUseCase:
 
         user = await self._oauth_identity_repo.get_user_by_provider("google", google_user.sub)
         if user is None:
-            candidate_username = _derive_google_username(google_user.email)
-            user = await self._oauth_identity_repo.create_user_with_oauth(
-                provider="google",
-                provider_user_id=google_user.sub,
-                email=google_user.email,
-                username=candidate_username,
+            raw_display_name = (
+                google_user.name.replace("\x00", "").strip()[:64]
+                if isinstance(google_user.name, str)
+                else ""
             )
+            for attempt in range(5):
+                candidate_username = _derive_google_username(google_user.email)
+                try:
+                    user = await self._oauth_identity_repo.create_user_with_oauth(
+                        provider="google",
+                        provider_user_id=google_user.sub,
+                        email=google_user.email,
+                        username=candidate_username,
+                        display_name=raw_display_name or candidate_username,
+                    )
+                    break
+                except DomainError as exc:
+                    if exc.code != "USERNAME_TAKEN" or attempt == 4:
+                        raise
 
         access_token = self._tokens.issue_user_token(user_id=user.id, username=user.username)
         refresh_token = self._tokens.generate_refresh_token()
@@ -489,6 +516,20 @@ class GetCurrentUserUseCase:
             ):
                 raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
         user = await self._repo.get_by_id(user_id)
+        if user is None:
+            raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
+        return user
+
+
+class UpdateProfileUseCase:
+    """IDN2: Update mutable non-unique display_name for the authenticated user."""
+
+    def __init__(self, repo: UserRepositoryPort) -> None:
+        self._repo = repo
+
+    async def execute(self, user_id: str, display_name: str) -> UserRecord:
+        cleaned = validate_display_name(display_name)
+        user = await self._repo.update_display_name(user_id=user_id, display_name=cleaned)
         if user is None:
             raise DomainError("UNAUTHENTICATED", "Cần đăng nhập.", 401)
         return user

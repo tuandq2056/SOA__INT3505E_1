@@ -7,6 +7,7 @@ class UserRecord:
     id: str
     username: str
     password_hash: str
+    display_name: str | None = None
     created_at: datetime | None = None
 
 
@@ -46,6 +47,7 @@ class GoogleUserInfo:
     sub: str
     email: str
     email_verified: bool
+    name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
