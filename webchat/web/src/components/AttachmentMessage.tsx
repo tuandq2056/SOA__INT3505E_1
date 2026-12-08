@@ -27,6 +27,49 @@ export function formatDuration(ms?: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+type MediaPreviewKind = 'image' | 'video' | 'audio';
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif']);
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv']);
+const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac']);
+
+function fileExtension(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  if (idx < 0 || idx === fileName.length - 1) return '';
+  return fileName.slice(idx + 1).toLowerCase();
+}
+
+export function resolveFilePreviewKind(attachment: Attachment): MediaPreviewKind | null {
+  const mime = attachment.media_type.toLowerCase().split(';')[0].trim();
+  const ext = fileExtension(attachment.file_name);
+  if (mime === 'image/svg+xml' || ext === 'svg') return null;
+  if (mime.startsWith('image/') || IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (mime.startsWith('video/') || VIDEO_EXTENSIONS.has(ext)) return 'video';
+  if (mime.startsWith('audio/') || AUDIO_EXTENSIONS.has(ext)) return 'audio';
+  return null;
+}
+
+function resolveFileBadge(attachment: Attachment): string | null {
+  const ext = fileExtension(attachment.file_name);
+  if (ext === 'pdf' || attachment.media_type.toLowerCase().includes('pdf')) return 'PDF';
+  if (['doc', 'docx'].includes(ext)) return 'DOC';
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'XLS';
+  if (['ppt', 'pptx'].includes(ext)) return 'PPT';
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'ZIP';
+  if (['txt', 'md', 'json', 'log'].includes(ext)) return ext.toUpperCase();
+  return null;
+}
+
+function triggerBlobDownload(url: string, fileName: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 export function AttachmentMessage({
   accessToken,
   conversationId,
@@ -36,10 +79,12 @@ export function AttachmentMessage({
 }: AttachmentMessageProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileControllerRef = useRef<AbortController | null>(null);
+  const previewKind = kind === 'audio' ? 'audio' : resolveFilePreviewKind(attachment);
+  const needsAutoFetch = kind === 'audio' || previewKind !== null;
 
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [audioLoading, setAudioLoading] = useState(kind === 'audio');
-  const [audioError, setAudioError] = useState('');
+  const [mediaLoading, setMediaLoading] = useState(needsAutoFetch);
+  const [mediaError, setMediaError] = useState('');
   const [reloadCount, setReloadCount] = useState(0);
 
   const [downloadingFile, setDownloadingFile] = useState(false);
@@ -57,25 +102,25 @@ export function AttachmentMessage({
   }, []);
 
   useEffect(() => {
-    if (kind !== 'audio') {
+    if (!needsAutoFetch) {
       setBlobUrl(null);
-      setAudioLoading(false);
-      setAudioError('');
+      setMediaLoading(false);
+      setMediaError('');
       return;
     }
 
     if (!accessToken) {
       setBlobUrl(null);
-      setAudioLoading(false);
-      setAudioError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      setMediaLoading(false);
+      setMediaError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
       return;
     }
 
     const controller = new AbortController();
     let createdUrl: string | null = null;
     setBlobUrl(null);
-    setAudioLoading(true);
-    setAudioError('');
+    setMediaLoading(true);
+    setMediaError('');
 
     void api
       .downloadAttachment(accessToken, conversationId, attachment.id, controller.signal)
@@ -86,11 +131,11 @@ export function AttachmentMessage({
       })
       .catch(cause => {
         if (controller.signal.aborted || isAbortError(cause)) return;
-        setAudioError(errorMessage(cause));
+        setMediaError(errorMessage(cause));
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setAudioLoading(false);
+          setMediaLoading(false);
         }
       });
 
@@ -101,7 +146,7 @@ export function AttachmentMessage({
         createdUrl = null;
       }
     };
-  }, [accessToken, attachment.id, conversationId, kind, reloadCount]);
+  }, [accessToken, attachment.id, conversationId, needsAutoFetch, reloadCount]);
 
   useEffect(() => {
     const audioElement = audioRef.current;
@@ -119,6 +164,10 @@ export function AttachmentMessage({
 
   async function handleFileDownload() {
     if (downloadingFile) return;
+    if (blobUrl) {
+      triggerBlobDownload(blobUrl, attachment.file_name);
+      return;
+    }
     if (!accessToken) {
       setFileError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
       return;
@@ -140,13 +189,7 @@ export function AttachmentMessage({
       if (controller.signal.aborted) return;
 
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = attachment.file_name;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerBlobDownload(url, attachment.file_name);
       window.setTimeout(() => {
         URL.revokeObjectURL(url);
       }, 1000);
@@ -172,25 +215,23 @@ export function AttachmentMessage({
           <span className="attachment-icon" aria-hidden="true">
             <Icon name="mic" size={16} />
           </span>
-          <span className="attachment-name" title={attachment.file_name}>
-            {attachment.file_name}
-          </span>
+          <span className="attachment-name">Tin nhắn thoại</span>
           <span className="attachment-meta">
             {durationText ? `${durationText} · ` : ''}
             {formatBytes(attachment.byte_size)}
           </span>
         </div>
 
-        {audioLoading && (
+        {mediaLoading && (
           <div className="attachment-status" role="status">
             <span className="spinner" aria-hidden="true" />
             <span>Đang tải âm thanh…</span>
           </div>
         )}
 
-        {!audioLoading && audioError && (
+        {!mediaLoading && mediaError && (
           <div className="attachment-error" role="alert">
-            <span>{audioError}</span>
+            <span>{mediaError}</span>
             <button
               type="button"
               className="text-button"
@@ -201,7 +242,7 @@ export function AttachmentMessage({
           </div>
         )}
 
-        {!audioLoading && !audioError && blobUrl && (
+        {!mediaLoading && !mediaError && blobUrl && (
           <div className="audio-player-wrap">
             <audio
               ref={audioRef}
@@ -209,13 +250,13 @@ export function AttachmentMessage({
               preload="metadata"
               src={blobUrl}
               data-testid="audio-player"
-              aria-label={`Phát bản ghi âm ${attachment.file_name}`}
+              aria-label="Phát tin nhắn thoại"
             />
             <a
               href={blobUrl}
               download={attachment.file_name}
               className="attachment-download-link"
-              aria-label={`Tải xuống ${attachment.file_name}`}
+              aria-label="Tải xuống tin nhắn thoại"
             >
               <Icon name="download" size={15} />
               <span>Tải về</span>
@@ -226,11 +267,71 @@ export function AttachmentMessage({
     );
   }
 
+  const badge = resolveFileBadge(attachment);
+
   return (
     <div className="attachment-card file-attachment" data-testid="file-attachment">
+      {previewKind && mediaLoading && (
+        <div className="attachment-status" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>Đang tải xem trước…</span>
+        </div>
+      )}
+
+      {previewKind && !mediaLoading && mediaError && (
+        <div className="attachment-error" role="alert">
+          <span>{mediaError}</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => setReloadCount(value => value + 1)}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {previewKind === 'image' && !mediaLoading && !mediaError && blobUrl && (
+        <a
+          href={blobUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="file-preview-link"
+          aria-label={`Xem ảnh ${attachment.file_name}`}
+        >
+          <img
+            src={blobUrl}
+            alt={attachment.file_name}
+            className="file-image-preview"
+            data-testid="file-image-preview"
+          />
+        </a>
+      )}
+
+      {previewKind === 'video' && !mediaLoading && !mediaError && blobUrl && (
+        <video
+          controls
+          preload="metadata"
+          src={blobUrl}
+          className="file-video-preview"
+          data-testid="file-video-preview"
+        />
+      )}
+
+      {previewKind === 'audio' && !mediaLoading && !mediaError && blobUrl && (
+        <audio
+          ref={audioRef}
+          controls
+          preload="metadata"
+          src={blobUrl}
+          className="file-audio-preview"
+          aria-label={`Phát ${attachment.file_name}`}
+        />
+      )}
+
       <div className="file-attachment-main">
         <span className="attachment-icon file-attachment-icon" aria-hidden="true">
-          <Icon name="file" size={22} />
+          {badge ? <span className="file-type-badge">{badge}</span> : <Icon name="file" size={22} />}
         </span>
         <div className="file-attachment-info">
           <span className="attachment-name" title={attachment.file_name}>
