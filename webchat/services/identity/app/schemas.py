@@ -2,6 +2,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from app.domain.models import DomainError
+from app.domain.validation import validate_display_name
+
+
+def _check_display_name_payload(value: object, *, allow_none: bool) -> str | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError("display_name cannot be null")
+    if not isinstance(value, str):
+        raise ValueError("display_name must be a string")
+    try:
+        return validate_display_name(value)
+    except DomainError as exc:
+        raise ValueError(exc.message) from exc
+
 
 class CredentialsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -9,6 +25,11 @@ class CredentialsSchema(BaseModel):
     username: str
     password: str
     display_name: str | None = None
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _validate_optional_display_name(cls, value: object) -> str | None:
+        return _check_display_name_payload(value, allow_none=True)
 
 
 class LoginRequestSchema(BaseModel):
@@ -46,6 +67,13 @@ class UpdateProfileV2Schema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     display_name: str
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _validate_display_name(cls, value: object) -> str:
+        checked = _check_display_name_payload(value, allow_none=False)
+        assert checked is not None
+        return checked
 
 
 class TokenResponseSchema(BaseModel):
