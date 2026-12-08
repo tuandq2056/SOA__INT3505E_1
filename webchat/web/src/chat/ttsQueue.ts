@@ -119,6 +119,7 @@ export interface ManualAudioLike {
 export interface LivePlaybackControllerOptions {
   currentUserId: string
   downloadAudio: (conversationId: string, attachmentId: string, signal: AbortSignal) => Promise<Blob>
+  synthesizeSpeech?: (text: string, signal: AbortSignal) => Promise<Blob>
   speechSynthesis?: SpeechSynthesisLike | SpeechSynthesis | null
   createUtterance?: (text: string) => SpeechSynthesisUtteranceLike | SpeechSynthesisUtterance
   createAudio?: (url: string) => AudioPlaybackLike
@@ -338,6 +339,31 @@ export class LivePlaybackController {
     this.pauseAllManualAudio()
     if (this.generation !== gen) return
 
+    if (this.deps.synthesizeSpeech) {
+      const controller = new AbortController()
+      this.activeFetchController = controller
+      try {
+        const blob = await this.deps.synthesizeSpeech(text, controller.signal)
+        if (controller.signal.aborted || this.generation !== gen) return
+        if (blob && blob.size > 0) {
+          await this.playAudioBlob(blob, gen)
+          return
+        }
+      } catch {
+        if (controller.signal.aborted || this.generation !== gen) return
+      } finally {
+        if (this.activeFetchController === controller) {
+          this.activeFetchController = undefined
+        }
+      }
+    }
+
+    await this.playBrowserSpeech(text, gen)
+  }
+
+  private async playBrowserSpeech(text: string, gen: number): Promise<void> {
+    if (this.generation !== gen) return
+
     const synthesis = this.resolveSpeechSynthesis()
     const utterance = synthesis ? this.makeUtterance(text) : null
     if (!synthesis || typeof synthesis.speak !== 'function' || !utterance) return
@@ -396,6 +422,11 @@ export class LivePlaybackController {
     }
 
     if (controller.signal.aborted || this.generation !== gen) return
+    await this.playAudioBlob(blob, gen)
+  }
+
+  private async playAudioBlob(blob: Blob, gen: number): Promise<void> {
+    if (this.generation !== gen) return
 
     const createObjectUrl = this.deps.createObjectUrl ?? ((value: Blob) => URL.createObjectURL(value))
     const createAudio = this.deps.createAudio ?? ((src: string) => new Audio(src))

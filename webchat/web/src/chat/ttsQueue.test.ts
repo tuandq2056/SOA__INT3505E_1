@@ -501,4 +501,80 @@ describe('LivePlaybackController', () => {
     manual1.emit('play')
     expect(manual2.pause).toHaveBeenCalledTimes(2)
   })
+
+  it('plays synthesized backend audio when synthesizeSpeech succeeds and skips browser speechSynthesis', async () => {
+    const synthesis = new FakeSpeechSynthesis([{ lang: 'vi-VN' }])
+    const audio = new FakeAudio('azure-tts')
+    const revokeObjectUrl = vi.fn()
+    const synthesizeSpeech = vi.fn().mockResolvedValue(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }))
+
+    const controller = new LivePlaybackController({
+      currentUserId,
+      downloadAudio: vi.fn(),
+      synthesizeSpeech,
+      speechSynthesis: synthesis,
+      createUtterance: text => new FakeUtterance(text),
+      createAudio: () => audio,
+      createObjectUrl: () => 'blob:azure-tts',
+      revokeObjectUrl,
+    })
+
+    controller.setActiveConversation(conversationA, true)
+    controller.enqueueMessage(textMessage('msg-az-1', 'Xin chào từ Azure'))
+    await flushMicrotasks()
+
+    expect(synthesizeSpeech).toHaveBeenCalledTimes(1)
+    expect(synthesizeSpeech.mock.calls[0][0]).toBe('Xin chào từ Azure')
+    expect(synthesis.speak).not.toHaveBeenCalled()
+    expect(audio.play).toHaveBeenCalledTimes(1)
+
+    audio.emit('ended')
+    expect(revokeObjectUrl).toHaveBeenCalledExactlyOnceWith('blob:azure-tts')
+  })
+
+  it('falls back to browser speechSynthesis when synthesizeSpeech rejects, but aborts cleanly on stopAll()', async () => {
+    const synthesis = new FakeSpeechSynthesis([{ lang: 'vi-VN' }])
+    const synthesizeSpeech = vi.fn().mockRejectedValue(new Error('503 TTS_UNAVAILABLE'))
+
+    const controller = new LivePlaybackController({
+      currentUserId,
+      downloadAudio: vi.fn(),
+      synthesizeSpeech,
+      speechSynthesis: synthesis,
+      createUtterance: text => new FakeUtterance(text),
+    })
+
+    controller.setActiveConversation(conversationA, true)
+    controller.enqueueMessage(textMessage('msg-az-fallback', 'Đọc dự phòng trình duyệt'))
+    await flushMicrotasks()
+
+    expect(synthesis.speak).toHaveBeenCalledTimes(1)
+    expect(synthesis.spoken[0].text).toBe('Đọc dự phòng trình duyệt')
+    synthesis.spoken[0].onend?.()
+
+    // In-flight synthesis aborted by stopAll() must not fall back to browser speechSynthesis.
+    let capturedSignal: AbortSignal | undefined
+    const pendingSynthesis = vi.fn((_text: string, signal: AbortSignal) => {
+      capturedSignal = signal
+      return new Promise<Blob>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      })
+    })
+    const synthesis2 = new FakeSpeechSynthesis([{ lang: 'vi-VN' }])
+    const controller2 = new LivePlaybackController({
+      currentUserId,
+      downloadAudio: vi.fn(),
+      synthesizeSpeech: pendingSynthesis,
+      speechSynthesis: synthesis2,
+      createUtterance: text => new FakeUtterance(text),
+    })
+
+    controller2.setActiveConversation(conversationA, true)
+    controller2.enqueueMessage(textMessage('msg-az-abort', 'Sắp chuyển phòng'))
+    expect(capturedSignal?.aborted).toBe(false)
+    controller2.stopAll()
+    await flushMicrotasks()
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(synthesis2.speak).not.toHaveBeenCalled()
+  })
 })

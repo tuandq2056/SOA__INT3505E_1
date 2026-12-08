@@ -238,6 +238,7 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
       currentUserId: user.id,
       downloadAudio: (conversationId, attachmentId, signal) =>
         api.downloadAttachment(accessToken, conversationId, attachmentId, signal),
+      synthesizeSpeech: (text, signal) => api.synthesizeSpeech(accessToken, text, signal),
     });
     playback.current = playbackController;
     for (const audio of manualAudios.current) {

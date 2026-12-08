@@ -439,4 +439,35 @@ describe('chat REST contract', () => {
       message: 'Chưa thể tóm tắt tin chưa đọc. Vui lòng thử lại sau.',
     })
   })
+
+  it('calls POST /api/v1/tts for synthesized audio and surfaces API errors', async () => {
+    const audioBytes = new Uint8Array([0x49, 0x44, 0x33])
+    const response = new Response(audioBytes, { status: 200, headers: { 'Content-Type': 'audio/mpeg' } })
+    const fetch = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+
+    const blob = await api.synthesizeSpeech('opaque-token', 'Xin chào Hoài My', controller.signal)
+    expect(blob.type).toBe('audio/mpeg')
+    expect(blob.size).toBe(3)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${apiBaseUrl}/api/v1/tts`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer opaque-token',
+        },
+        body: JSON.stringify({ text: 'Xin chào Hoài My' }),
+        signal: controller.signal,
+      },
+    )
+
+    respondWith({ request_id: 'req-tts-503', error: { code: 'TTS_UNAVAILABLE', message: 'No key' } }, 503)
+    await expect(api.synthesizeSpeech('opaque-token', 'Xin chào')).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'TTS_UNAVAILABLE',
+      status: 503,
+    })
+  })
 })

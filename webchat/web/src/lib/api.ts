@@ -465,6 +465,26 @@ export const api = {
     }
   },
 
+  async synthesizeSpeech(accessToken: string, text: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetchApi(`${apiBaseUrl}/api/v1/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ text }),
+      signal,
+    })
+    if (response.status === 401 && accessToken) onUnauthorized?.(accessToken)
+    if (!response.ok) return readErrorResponse(response, signal)
+    try {
+      return await response.blob()
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      throw new ApiError('INVALID_RESPONSE', response.status)
+    }
+  },
+
   openConversationReadState(
     accessToken: string,
     conversationId: string,
