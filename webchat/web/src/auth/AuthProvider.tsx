@@ -25,13 +25,13 @@ function readGoogleCallback(): GoogleCallback | null {
   return null
 }
 
-function clearGoogleCallbackUrl(): void {
+function clearGoogleCallbackUrl(targetHash = ''): void {
   const isCallbackPath =
     window.location.pathname === '/auth/google/callback' ||
     window.location.pathname === '/api/v1/auth/google/callback'
   if (window.location.search || isCallbackPath) {
     const basePath = isCallbackPath ? '/' : window.location.pathname
-    window.history.replaceState(null, '', `${basePath}#/login`)
+    window.history.replaceState(null, '', `${basePath}${targetHash}`)
   }
 }
 
@@ -105,6 +105,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeSession.current = authenticatedSession
     saveSession(authenticatedSession)
     setSession(authenticatedSession)
+    if (window.location.hash === '#/login' || window.location.hash === '#/register') {
+      window.history.replaceState(null, '', window.location.pathname || '/')
+    }
     setState({ user, profile: null, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
   }, [])
 
@@ -114,8 +117,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const callback = googleCallbackRef.current
     if (callback) {
-      clearGoogleCallbackUrl()
       if (callback.kind === 'error') {
+        clearGoogleCallbackUrl('#/login')
         googleCallbackRef.current = null
         removeSession()
         activeSession.current = null
@@ -129,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
         return
       }
+      clearGoogleCallbackUrl()
       const operation = ++generation.current
       const controller = new AbortController()
       pending.current = controller
@@ -140,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .catch((error: unknown) => {
           if (generation.current !== operation || controller.signal.aborted || isAbortError(error)) return
           googleCallbackRef.current = null
+          window.history.replaceState(null, '', '/#/login')
           clearSession(errorMessage(error))
         })
       return () => {

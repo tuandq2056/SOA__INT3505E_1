@@ -242,12 +242,14 @@ describe('authentication lifecycle', () => {
     await waitFor(() => expect(result.current.status).toBe('authenticated'))
     expect(result.current.accessToken).toBe('google-token')
     expect(result.current.user).toEqual(currentUser)
+    expect(window.location.pathname).toBe('/')
     expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('')
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[0][0]).toMatch(/\/api\/v1\/auth\/google\/exchange$/)
   })
 
-  it('surfaces a friendly message when google login is cancelled', async () => {
+  it('surfaces a friendly message on #/login when google login is cancelled', async () => {
     window.history.replaceState(null, '', '/?error=access_denied')
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
@@ -256,6 +258,7 @@ describe('authentication lifecycle', () => {
     await waitFor(() => expect(result.current.status).toBe('anonymous'))
     expect(result.current.sessionMessage).toContain('hủy đăng nhập bằng Google')
     expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('#/login')
     expect(fetch).not.toHaveBeenCalled()
   })
 })

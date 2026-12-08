@@ -557,5 +557,6 @@ test('supports Google OAuth disabled error and callback exchange sign-in', async
 
   await page.goto('/auth/google/callback?code=demo-code&state=demo-state');
   await expect(page.getByTestId('conversation-panel')).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
   expect(exchangedPayload).toEqual({ code: 'demo-code', state: 'demo-state' });
 });
