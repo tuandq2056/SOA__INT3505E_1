@@ -49,7 +49,7 @@ paths:
             examples:
               long:
                 summary: Long registers
-                value: { username: long, password: example123 }
+                value: { username: long, password: example123, display_name: Long }
       responses:
         '201':
           description: Created

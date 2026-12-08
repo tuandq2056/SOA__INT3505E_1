@@ -125,6 +125,7 @@
         "openApiOperationIds": [
           "getMe",
           "getMeV2",
+          "updateMeV2",
           "getUserByUsername",
           "revokeTokens",
           "createFriendRequest",
@@ -180,6 +181,7 @@
         "openApiOperationIds": [
           "register",
           "login",
+          "updateMeV2",
           "refreshToken",
           "revokeTokens",
           "createFriendRequest",
