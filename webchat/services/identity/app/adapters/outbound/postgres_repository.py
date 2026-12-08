@@ -393,9 +393,11 @@ class PostgresOAuthIdentityRepository:
             ),
         )
         self._session.add(user)
-        self._session.add(link)
-        self._session.add(outbox)
         try:
+            # Flush the parent user first so PostgreSQL sees users.id before oauth_identities.
+            await self._session.flush()
+            self._session.add(link)
+            self._session.add(outbox)
             await self._session.commit()
         except IntegrityError as exc:
             await self._session.rollback()

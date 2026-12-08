@@ -634,6 +634,7 @@ async def test_register_display_name_patch_v2_and_google_display_name(
 async def test_google_oauth_preserves_duplicate_display_name_with_unique_tag(
     tmp_path: Path,
 ) -> None:
+    from sqlalchemy import event
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from app.adapters.outbound.postgres_repository import (
@@ -649,6 +650,12 @@ async def test_google_oauth_preserves_duplicate_display_name_with_unique_tag(
 
     db_path = tmp_path / "oauth_display.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", future=True)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_sqlite_fk(dbapi_conn, _record) -> None:
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
