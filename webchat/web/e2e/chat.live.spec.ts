@@ -187,6 +187,29 @@ async function backendHarness(page: Page, dropFirstSend = false, historyRace = f
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
       socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
     },
+    receiveAudio() {
+      const incoming: Message = {
+        id: randomUUID(),
+        conversation_id: conversationId,
+        seq: ++latest,
+        sender: lam,
+        created_at: new Date().toISOString(),
+        client_message_id: randomUUID(),
+        content: {
+          type: 'audio',
+          attachment: {
+            id: randomUUID(),
+            kind: 'audio',
+            file_name: 'voice-note.webm',
+            media_type: 'audio/webm',
+            byte_size: 2048,
+            duration_ms: 1500,
+          },
+        },
+      };
+      messages.push(incoming);
+      socket!.send(JSON.stringify({ type: 'message.created', message: incoming }));
+    },
     storeIncoming(text: string) {
       const incoming = message(++latest, text, lam);
       messages.push(incoming);
@@ -480,6 +503,11 @@ test('transitions receipt from Đã nhận to Đã đọc on peer read and auto-
     'Tin chưa đọc',
     'Tin live phát một lần',
   ]);
+
+  server.receiveAudio();
+  await expect(page.getByTestId('audio-attachment')).toBeVisible();
+  await expect(page.getByTestId('unread-divider')).toContainText('Đoạn chưa đọc (1 tin)');
+  await expect.poll(() => server.readUpdates).toContain(15);
 });
 
 test('clears unread highlight border when dismissing summary or leaving and reopening conversation', async ({ page }) => {
