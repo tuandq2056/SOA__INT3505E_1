@@ -26,7 +26,7 @@ function ConversationIllustration() {
 }
 
 export function AuthPage() {
-  const { login, register, sessionMessage } = useAuth();
+  const { login, register, startGoogleLogin, sessionMessage } = useAuth();
   const [isRegister, setIsRegister] = useState(window.location.hash === '#/register');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -34,6 +34,7 @@ export function AuthPage() {
   const [confirmation, setConfirmation] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [error, setError] = useState('');
   const usernameRef = useRef<HTMLInputElement>(null);
@@ -50,9 +51,25 @@ export function AuthPage() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  const anyBusy = busy || googleBusy;
+
+  async function handleGoogleLogin() {
+    if (anyBusy) return;
+    setErrors({});
+    setError('');
+    setGoogleBusy(true);
+    try {
+      await startGoogleLogin();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa thể kết nối với Google. Vui lòng thử lại.');
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (anyBusy) return;
     const nextErrors: FieldErrors = {};
     const normalizedUsername = username.trim();
     const normalizedDisplayName = displayName.trim();
@@ -102,8 +119,8 @@ export function AuthPage() {
           <h1 id="auth-heading">{isRegister ? 'Một khởi đầu mới.' : 'Rất vui được gặp lại.'}</h1>
           {isRegister && <p className="auth-description">Tạo tài khoản và bắt đầu câu chuyện của bạn.</p>}
           <div className="auth-tabs" role="navigation" aria-label="Tài khoản">
-            <a href="#/login" className={!isRegister ? 'active' : ''} aria-current={!isRegister ? 'page' : undefined} onClick={event => { if (busy) event.preventDefault(); }}>Đăng nhập</a>
-            <a href="#/register" className={isRegister ? 'active' : ''} aria-current={isRegister ? 'page' : undefined} onClick={event => { if (busy) event.preventDefault(); }}>Đăng ký</a>
+            <a href="#/login" className={!isRegister ? 'active' : ''} aria-current={!isRegister ? 'page' : undefined} onClick={event => { if (anyBusy) event.preventDefault(); }}>Đăng nhập</a>
+            <a href="#/register" className={isRegister ? 'active' : ''} aria-current={isRegister ? 'page' : undefined} onClick={event => { if (anyBusy) event.preventDefault(); }}>Đăng ký</a>
           </div>
           {sessionMessage && <div className="notice" role="status"><Icon name="info" size={20} /><span>{sessionMessage}</span></div>}
           {error && <div className="notice error-notice" role="alert"><Icon name="alert" size={20} /><span>{error}</span></div>}
@@ -124,9 +141,34 @@ export function AuthPage() {
               {errors.password && <p id="password-error" className="field-error">{errors.password}</p>}
             </div>
             {isRegister && <div className="form-field"><label htmlFor="confirmation">Nhập lại mật khẩu</label><div className={`input-wrap ${errors.confirmation ? 'input-invalid' : ''}`}><Icon name="lock" size={20} /><input ref={confirmationRef} id="confirmation" name="confirmation" type={showPassword ? 'text' : 'password'} placeholder="Nhập lại mật khẩu của bạn" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} aria-invalid={!!errors.confirmation} aria-describedby={errors.confirmation ? 'confirmation-error' : undefined} /></div>{errors.confirmation && <p id="confirmation-error" className="field-error">{errors.confirmation}</p>}</div>}
-            <button className="primary-button auth-submit" type="submit" disabled={busy}>{busy ? <><span className="spinner" />{isRegister ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…'}</> : isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+            <button className="primary-button auth-submit" type="submit" disabled={anyBusy}>{busy ? <><span className="spinner" />{isRegister ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…'}</> : isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
           </form>
-          <p className="auth-switch">{isRegister ? 'Bạn đã có tài khoản?' : 'Bạn mới đến WebChat?'} <a href={isRegister ? '#/login' : '#/register'} onClick={event => { if (busy) event.preventDefault(); }}>{isRegister ? 'Đăng nhập' : 'Tạo tài khoản'}</a></p>
+          <div className="auth-divider" aria-hidden="true"><span>hoặc</span></div>
+          <button
+            type="button"
+            className="google-auth-button"
+            data-testid="google-login-button"
+            disabled={anyBusy}
+            onClick={() => { void handleGoogleLogin(); }}
+          >
+            {googleBusy ? (
+              <>
+                <span className="spinner" />
+                <span>Đang chuyển đến Google…</span>
+              </>
+            ) : (
+              <>
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12Z" />
+                  <path fill="#34A853" d="M3.6 7.5 6.8 9.9C7.7 7.6 9.7 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5c-3.7 0-6.9 2.1-8.4 5Z" />
+                  <path fill="#FBBC05" d="M12 21.5c2.5 0 4.6-.8 6.1-2.3l-2.8-2.3c-.8.5-1.9.9-3.3.9-2.5 0-4.7-1.7-5.5-4l-3.2 2.5c1.5 3.1 4.7 5.2 8.7 5.2Z" />
+                  <path fill="#4285F4" d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.4-1.1 2.5-2.1 3.2l2.8 2.3c1.7-1.6 3-4.1 3-7.8Z" />
+                </svg>
+                <span>Tiếp tục với Google</span>
+              </>
+            )}
+          </button>
+          <p className="auth-switch">{isRegister ? 'Bạn đã có tài khoản?' : 'Bạn mới đến WebChat?'} <a href={isRegister ? '#/login' : '#/register'} onClick={event => { if (anyBusy) event.preventDefault(); }}>{isRegister ? 'Đăng nhập' : 'Tạo tài khoản'}</a></p>
           {isRegister && <div className="auth-reassurance"><Icon name="shield" size={17} /><span>Cuộc trò chuyện của bạn, không gian của bạn.</span></div>}
         </div>
       </section>

@@ -1,6 +1,50 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, errorMessage, isAbortError, setUnauthorizedHandler, type Credentials, type PublicUser, type PublicUserV2 } from '../lib/api'
+import { api, ApiError, errorMessage, isAbortError, setUnauthorizedHandler, type Credentials, type PublicUser, type PublicUserV2, type TokenResponse } from '../lib/api'
 import { loadSession, removeSession, saveSession, type Session } from './session'
+
+interface GoogleCallback {
+  kind: 'exchange' | 'error'
+  code?: string
+  state?: string
+  error?: string
+}
+
+const inflightGoogleExchanges = new Map<string, Promise<TokenResponse>>()
+
+function readGoogleCallback(): GoogleCallback | null {
+  const params = new URLSearchParams(window.location.search)
+  const code = params.get('code')?.trim()
+  const state = params.get('state')?.trim()
+  const oauthError = params.get('error')?.trim()
+  const isCallbackPath =
+    window.location.pathname === '/auth/google/callback' ||
+    window.location.pathname === '/api/v1/auth/google/callback'
+  if (code && state) return { kind: 'exchange', code, state }
+  if (oauthError) return { kind: 'error', error: oauthError }
+  if (isCallbackPath) return { kind: 'error', error: 'missing_params' }
+  return null
+}
+
+function clearGoogleCallbackUrl(): void {
+  const isCallbackPath =
+    window.location.pathname === '/auth/google/callback' ||
+    window.location.pathname === '/api/v1/auth/google/callback'
+  if (window.location.search || isCallbackPath) {
+    const basePath = isCallbackPath ? '/' : window.location.pathname
+    window.history.replaceState(null, '', `${basePath}#/login`)
+  }
+}
+
+function exchangeGoogleOnce(code: string, state: string): Promise<TokenResponse> {
+  const key = `${state}:${code}`
+  const existing = inflightGoogleExchanges.get(key)
+  if (existing) return existing
+  const promise = api.googleExchange(code, state).finally(() => {
+    inflightGoogleExchanges.delete(key)
+  })
+  inflightGoogleExchanges.set(key, promise)
+  return promise
+}
 
 interface AuthState {
   user: PublicUser | null
@@ -13,6 +57,7 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   login: (credentials: Credentials) => Promise<void>
   register: (credentials: Credentials) => Promise<void>
+  startGoogleLogin: () => Promise<void>
   updateDisplayName: (displayName: string) => Promise<PublicUserV2>
   setProfile: (profile: PublicUserV2 | null) => void
   logout: () => void
@@ -27,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeSession = useRef<Session | null>(null)
   const pending = useRef<AbortController | null>(null)
   const generation = useRef(0)
+  const googleCallbackRef = useRef<GoogleCallback | null | undefined>(undefined)
 
   useEffect(() => () => {
     generation.current += 1
@@ -50,7 +96,58 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return removeHandler
   }, [clearSession])
 
+  const applyTokenSession = useCallback(async (token: TokenResponse, operation: number, signal?: AbortSignal) => {
+    const expiresAt = Date.now() + token.expires_in * 1000
+    const user = await api.getMe(token.access_token, signal)
+    if (generation.current !== operation || signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (expiresAt <= Date.now()) throw new ApiError('UNAUTHENTICATED', 401)
+    const authenticatedSession = { accessToken: token.access_token, expiresAt }
+    activeSession.current = authenticatedSession
+    saveSession(authenticatedSession)
+    setSession(authenticatedSession)
+    setState({ user, profile: null, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
+  }, [])
+
   useEffect(() => {
+    if (googleCallbackRef.current === undefined) {
+      googleCallbackRef.current = readGoogleCallback()
+    }
+    const callback = googleCallbackRef.current
+    if (callback) {
+      clearGoogleCallbackUrl()
+      if (callback.kind === 'error') {
+        googleCallbackRef.current = null
+        removeSession()
+        activeSession.current = null
+        setSession(null)
+        setState({
+          ...anonymous,
+          sessionMessage:
+            callback.error === 'access_denied'
+              ? 'Bạn đã hủy đăng nhập bằng Google.'
+              : 'Đăng nhập bằng Google không thành công. Vui lòng thử lại.',
+        })
+        return
+      }
+      const operation = ++generation.current
+      const controller = new AbortController()
+      pending.current = controller
+      void exchangeGoogleOnce(callback.code!, callback.state!)
+        .then((token) => applyTokenSession(token, operation, controller.signal))
+        .then(() => {
+          googleCallbackRef.current = null
+        })
+        .catch((error: unknown) => {
+          if (generation.current !== operation || controller.signal.aborted || isAbortError(error)) return
+          googleCallbackRef.current = null
+          clearSession(errorMessage(error))
+        })
+      return () => {
+        controller.abort()
+        generation.current += 1
+      }
+    }
+
     const stored = loadSession()
     if (!stored) {
       setState(anonymous)
@@ -76,7 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       controller.abort()
       generation.current += 1
     }
-  }, [clearSession])
+  }, [applyTokenSession, clearSession])
 
   useEffect(() => {
     if (!session) return
@@ -109,15 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accountCreated = true
       }
       const token = await api.login(credentials, controller.signal)
-      const expiresAt = Date.now() + token.expires_in * 1000
-      const user = await api.getMe(token.access_token, controller.signal)
-      if (generation.current !== operation || controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      if (expiresAt <= Date.now()) throw new ApiError('UNAUTHENTICATED', 401)
-      const authenticatedSession = { accessToken: token.access_token, expiresAt }
-      activeSession.current = authenticatedSession
-      saveSession(authenticatedSession)
-      setSession(authenticatedSession)
-      setState({ user, profile: null, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
+      await applyTokenSession(token, operation, controller.signal)
     } catch (error) {
       if (generation.current === operation && !controller.signal.aborted) {
         activeSession.current = null
@@ -135,10 +224,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       if (pending.current === controller) pending.current = null
     }
-  }, [])
+  }, [applyTokenSession])
 
   const login = useCallback((credentials: Credentials) => authenticate(credentials, false), [authenticate])
   const register = useCallback((credentials: Credentials) => authenticate(credentials, true), [authenticate])
+  const startGoogleLogin = useCallback(async () => {
+    const url = await api.checkGoogleAuthStart()
+    window.location.assign(url)
+  }, [])
   const setProfile = useCallback((profile: PublicUserV2 | null) => {
     setState((previous) => ({ ...previous, profile }))
   }, [])
@@ -153,7 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
   const logout = useCallback(() => clearSession(), [clearSession])
 
-  return <AuthContext.Provider value={{ ...state, login, register, updateDisplayName, setProfile, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ ...state, login, register, startGoogleLogin, updateDisplayName, setProfile, logout }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthContextValue {
