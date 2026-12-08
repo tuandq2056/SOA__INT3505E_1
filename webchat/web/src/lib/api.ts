@@ -97,6 +97,23 @@ export interface ReadState {
   unread_text_count: number
 }
 
+export interface OpenReadState extends ReadState {
+  opened_unread_count: number
+}
+
+export interface SummaryRange {
+  start_at: string
+  end_before: string
+  limit?: number
+}
+
+export interface MessageSummary {
+  status: 'ready' | 'empty'
+  summary: string | null
+  source_count: number
+  omitted_count: number
+}
+
 export interface UnreadSummary {
   status: 'ready' | 'empty'
   summary: string | null
@@ -448,6 +465,20 @@ export const api = {
     }
   },
 
+  openConversationReadState(
+    accessToken: string,
+    conversationId: string,
+    visitId: string,
+    signal?: AbortSignal,
+  ): Promise<OpenReadState> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/read-state/open`, {
+      method: 'POST',
+      body: { visit_id: visitId },
+      accessToken,
+      signal,
+    })
+  },
+
   getReadState(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<ReadState> {
     return request(`/conversations/${encodeURIComponent(conversationId)}/read-state`, { accessToken, signal })
   },
@@ -458,7 +489,31 @@ export const api = {
     })
   },
 
-  createUnreadSummary(accessToken: string, conversationId: string, signal?: AbortSignal): Promise<UnreadSummary> {
-    return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, { method: 'POST', accessToken, signal })
+  createUnreadSummary(
+    accessToken: string,
+    conversationId: string,
+    signal?: AbortSignal,
+    visitId?: string,
+  ): Promise<UnreadSummary> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/unread-summary`, {
+      method: 'POST',
+      body: visitId ? { visit_id: visitId } : undefined,
+      accessToken,
+      signal,
+    })
+  },
+
+  createConversationSummary(
+    accessToken: string,
+    conversationId: string,
+    range: SummaryRange,
+    signal?: AbortSignal,
+  ): Promise<MessageSummary> {
+    return request(`/conversations/${encodeURIComponent(conversationId)}/summary`, {
+      method: 'POST',
+      body: range,
+      accessToken,
+      signal,
+    })
   },
 }

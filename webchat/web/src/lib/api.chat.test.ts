@@ -6,7 +6,10 @@ import {
   setUnauthorizedHandler,
   type Attachment,
   type MessagePage,
+  type MessageSummary,
+  type OpenReadState,
   type ReadState,
+  type SummaryRange,
   type UnreadSummary,
 } from './api'
 
@@ -317,6 +320,123 @@ describe('chat REST contract', () => {
     await expect(api.downloadAttachment('token', conversationId, 'att-1')).rejects.toBeInstanceOf(ApiError)
     await expect(api.downloadAttachment('token', conversationId, 'att-1')).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
+    })
+  })
+
+  it('opens conversation read-state with a JSON visit_id POST and captures opened_unread_count', async () => {
+    const opened: OpenReadState = {
+      last_read_seq: 12,
+      latest_seq: 12,
+      unread_text_count: 0,
+      opened_unread_count: 3,
+    }
+    const visitId = '11111111-1111-4111-8111-111111111111'
+    const fetch = respondWith(opened)
+    const controller = new AbortController()
+
+    await expect(
+      api.openConversationReadState('opaque-token', 'conv /1', visitId, controller.signal),
+    ).resolves.toEqual(opened)
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${apiBaseUrl}/api/v1/conversations/conv%20%2F1/read-state/open`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ visit_id: visitId }),
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer opaque-token',
+        },
+      },
+    )
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
+  })
+
+  it('creates an unread summary with optional visitId in the JSON body', async () => {
+    const visitId = '22222222-2222-4222-8222-222222222222'
+    const fetch = respondWith(summary)
+    const controller = new AbortController()
+
+    await expect(
+      api.createUnreadSummary('opaque-token', conversationId, controller.signal, visitId),
+    ).resolves.toEqual(summary)
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${apiBaseUrl}/api/v1/conversations/${conversationId}/unread-summary`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ visit_id: visitId }),
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer opaque-token',
+        },
+      },
+    )
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
+  })
+
+  it('creates a conversation time-range AI summary for ready, empty, and 503 SUMMARY_UNAVAILABLE responses', async () => {
+    const range: SummaryRange = {
+      start_at: '2026-12-08T00:00:00.000Z',
+      end_before: '2026-12-08T12:00:00.000Z',
+      limit: 50,
+    }
+    const ready: MessageSummary = {
+      status: 'ready',
+      summary: 'Nhóm thống nhất lịch nộp báo cáo vào tối thứ Sáu.',
+      source_count: 18,
+      omitted_count: 4,
+    }
+    const fetch = respondWith(ready)
+    const controller = new AbortController()
+
+    await expect(
+      api.createConversationSummary('opaque-token', 'conv /1', range, controller.signal),
+    ).resolves.toEqual(ready)
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${apiBaseUrl}/api/v1/conversations/conv%20%2F1/summary`,
+      {
+        method: 'POST',
+        body: JSON.stringify(range),
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer opaque-token',
+        },
+      },
+    )
+    expect(fetch.mock.calls[0][1].headers).not.toHaveProperty('Prefer')
+
+    const empty: MessageSummary = {
+      status: 'empty',
+      summary: null,
+      source_count: 0,
+      omitted_count: 0,
+    }
+    respondWith(empty)
+    await expect(
+      api.createConversationSummary('opaque-token', conversationId, {
+        start_at: '2026-12-08T00:00:00.000Z',
+        end_before: '2026-12-08T01:00:00.000Z',
+      }),
+    ).resolves.toEqual(empty)
+
+    respondWith(
+      { request_id: 'req-sum-503', error: { code: 'SUMMARY_UNAVAILABLE', message: 'Upstream unavailable' } },
+      503,
+    )
+    await expect(api.createConversationSummary('opaque-token', conversationId, range)).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'SUMMARY_UNAVAILABLE',
+      status: 503,
+      requestId: 'req-sum-503',
+      message: 'Chưa thể tóm tắt tin chưa đọc. Vui lòng thử lại sau.',
     })
   })
 })
