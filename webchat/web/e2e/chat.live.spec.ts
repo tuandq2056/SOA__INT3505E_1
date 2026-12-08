@@ -213,6 +213,13 @@ async function openLiveChat(page: Page, expectedMessages = 3) {
 }
 
 test('native WebSocket authenticates, deduplicates ACK/push and keeps summary separate from read', async ({ page }) => {
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
   const server = await backendHarness(page);
   await openLiveChat(page);
   expect(server.frames[0].type).toBe('session.authenticate');
@@ -286,6 +293,13 @@ test('a rejected subscription keeps the draft and never creates an indefinitely 
 });
 
 test('forced WebSocket disconnect while peer sends 5 consecutive messages backfills, merges buffered push frames and avoids duplicates', async ({ page }) => {
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
   const server = await backendHarness(page);
   await openLiveChat(page);
 
@@ -313,4 +327,64 @@ test('forced WebSocket disconnect while peer sends 5 consecutive messages backfi
     'Tin bù 5',
   ]);
   expect(server.socketCount()).toBeGreaterThanOrEqual(2);
+});
+
+test('clicking unread section summarizes unread messages and enabling auto-read replays unread peer messages without speaking own messages', async ({ page }) => {
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken = spoken;
+    class FakeUtterance {
+      text: string;
+      lang = '';
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text = '') { this.text = text; }
+    }
+    (window as unknown as { SpeechSynthesisUtterance: typeof FakeUtterance }).SpeechSynthesisUtterance = FakeUtterance;
+    const synth = {
+      paused: false,
+      getVoices: () => [{ lang: 'vi-VN', name: 'VI', default: true, localService: true, voiceURI: 'vi-VN' }],
+      resume: () => {},
+      cancel: () => {},
+      speak: (u: FakeUtterance) => {
+        spoken.push(u.text);
+        window.setTimeout(() => u.onend?.(), 20);
+      },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => synth });
+  });
+
+  await page.route('**/api/v1/tts', route =>
+    route.fulfill({
+      status: 503,
+      json: { request_id: 'req-tts', error: { code: 'TTS_UNAVAILABLE', message: 'Unavailable' } },
+    }),
+  );
+
+  const server = await backendHarness(page);
+  await openLiveChat(page);
+
+  const unreadDivider = page.getByTestId('unread-divider');
+  await expect(unreadDivider).toBeVisible();
+  await expect(unreadDivider).toContainText('Đoạn chưa đọc (1 tin)');
+  await unreadDivider.click();
+
+  await expect(page.getByRole('region', { name: 'Tóm tắt tin chưa đọc', exact: true })).toContainText('lam');
+  expect(server.readUpdates).toEqual([]);
+
+  await page.getByTestId('tts-toggle').click();
+  await expect(page.getByTestId('tts-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? []))
+    .toEqual(['Tin chưa đọc']);
+
+  const input = page.getByRole('textbox', { name: 'Tin nhắn', exact: true });
+  await input.fill('Tin mới của bản thân');
+  await input.press('Enter');
+  await expect(page.getByTestId('message')).toHaveCount(4);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => (window as unknown as { __ttsSpoken?: string[] }).__ttsSpoken ?? [])).toEqual([
+    'Tin chưa đọc',
+  ]);
 });

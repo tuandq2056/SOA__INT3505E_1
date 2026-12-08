@@ -292,6 +292,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
     const userA = `w15_a_${suffix}`;
     const userB = `w15_b_${suffix}`;
     const userC = `w15_c_${suffix}`;
+    const userD = `w15_d_${suffix}`;
     const password = 'example123';
 
     interface TtsSpokenEntry {
@@ -303,6 +304,8 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       spoken: TtsSpokenEntry[];
       cancelCount: number;
       speaking: boolean;
+      audioPlayCount: number;
+      audioPlaying: boolean;
     }
 
     const ctxA = await browser.newContext();
@@ -319,8 +322,34 @@ test.describe('Full Live UI E2E (No Mock)', () => {
         voiceURI: string;
       }
 
-      const ttsState: TtsTestState = { spoken: [], cancelCount: 0, speaking: false };
+      const ttsState: TtsTestState = {
+        spoken: [],
+        cancelCount: 0,
+        speaking: false,
+        audioPlayCount: 0,
+        audioPlaying: false,
+      };
       (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState = ttsState;
+
+      const origAudioPlay = HTMLMediaElement.prototype.play;
+      const origAudioPause = HTMLMediaElement.prototype.pause;
+      HTMLMediaElement.prototype.play = function () {
+        if (this instanceof HTMLAudioElement && this.src.startsWith('blob:')) {
+          ttsState.audioPlayCount += 1;
+          ttsState.audioPlaying = true;
+          this.addEventListener('ended', () => {
+            ttsState.audioPlaying = false;
+          }, { once: true });
+          return Promise.resolve();
+        }
+        return origAudioPlay.apply(this);
+      };
+      HTMLMediaElement.prototype.pause = function () {
+        if (this instanceof HTMLAudioElement && this.src.startsWith('blob:')) {
+          ttsState.audioPlaying = false;
+        }
+        return origAudioPause.apply(this);
+      };
 
       let activeTimer: number | null = null;
       let activeUtterance: PatchedUtterance | null = null;
@@ -475,14 +504,32 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       });
       expect(reqCRes.status()).toBe(201);
 
+      // Register userD (friend of userA) to verify adding friends into an existing group
+      const regDRes = await request.post(`${gateway}/api/v1/auth/register`, {
+        data: { username: userD, password },
+      });
+      expect(regDRes.status()).toBe(201);
+      const loginDRes = await request.post(`${gateway}/api/v1/auth/login`, {
+        data: { username: userD, password },
+      });
+      expect(loginDRes.status()).toBe(200);
+      const { access_token: tokenD } = (await loginDRes.json()) as { access_token: string };
+      const reqDRes = await request.post(`${gateway}/api/v1/friend-requests`, {
+        headers: { Authorization: `Bearer ${tokenD}` },
+        data: { recipient_id: userAInfo.id },
+      });
+      expect(reqDRes.status()).toBe(201);
+
       // userA accepts userC and sends friend request to userB
       await pageA.getByRole('button', { name: 'Bạn bè', exact: true }).click();
       const panelA = pageA.locator('.friends-panel');
-      await expect(panelA.getByTestId('incoming-requests-badge')).toHaveText('1', { timeout: 10_000 });
+      await expect(panelA.getByTestId('incoming-requests-badge')).toHaveText('2', { timeout: 10_000 });
       await panelA.getByRole('tab', { name: 'Lời mời đã nhận', exact: true }).click();
-      await expect(panelA.getByTestId('request-row')).toContainText(userC);
+      await expect(panelA.getByTestId('request-row')).toHaveCount(2, { timeout: 10_000 });
       await panelA.getByRole('button', { name: `Chấp nhận lời mời từ ${userC}`, exact: true }).click();
       await expect(panelA.getByRole('status')).toContainText(`Bạn và @${userC} đã trở thành bạn bè`);
+      await panelA.getByRole('button', { name: `Chấp nhận lời mời từ ${userD}`, exact: true }).click();
+      await expect(panelA.getByRole('status')).toContainText(`Bạn và @${userD} đã trở thành bạn bè`);
 
       await panelA.getByRole('tab', { name: 'Tìm bạn', exact: true }).click();
       await panelA.getByLabel('Username của bạn bè', { exact: true }).fill(userB);
@@ -557,6 +604,17 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await membersDialog.getByRole('button', { name: 'Đóng danh sách thành viên', exact: true }).click();
       await expect(membersDialog).toBeHidden();
 
+      // 2b. Add another friend (userD) after the group was created
+      await convPanelA.getByTestId('open-add-group-members').click();
+      const addMembersDialog = pageA.locator('dialog.add-group-members-dialog');
+      await expect(addMembersDialog).toBeVisible();
+      const optionD = addMembersDialog.getByTestId('add-group-friend-option').filter({ hasText: userD });
+      await expect(optionD).toBeVisible({ timeout: 10_000 });
+      await optionD.locator('input[type="checkbox"]').check();
+      await addMembersDialog.getByTestId('submit-add-group-members').click();
+      await expect(addMembersDialog).toBeHidden({ timeout: 10_000 });
+      await expect(convPanelA.locator('.chat-heading-title p')).toHaveText('4 thành viên');
+
       // 3. Vietnamese diacritic message search
       const draftA = convPanelA.getByLabel('Tin nhắn', { exact: true });
       await draftA.fill('Báo cáo kiến trúc hướng dịch vụ tuần 15');
@@ -616,6 +674,8 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 15_000 });
 
       await expect(convPanelB.getByTestId('audio-attachment')).toBeVisible({ timeout: 15_000 });
+      await expect(convPanelB.getByTestId('audio-attachment')).toContainText('Tin nhắn thoại');
+      await expect(convPanelB.getByTestId('audio-attachment')).not.toContainText('.webm');
       await expect(convPanelB.getByTestId('audio-player')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
 
       // 5. Text-to-Speech (TTS) & immediate stop on conversation switch
@@ -647,14 +707,26 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       );
 
       await expect
-        .poll(() =>
-          pageA.evaluate(() => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState),
-        )
-        .toEqual({
-          spoken: [{ text: 'Thông báo mới đọc thành tiếng một lần', lang: 'vi-VN', voiceLang: 'vi-VN' }],
-          cancelCount: cancelCountBeforeSwitch,
-          speaking: true,
-        });
+        .poll(async () => {
+          const st = await pageA.evaluate(
+            () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
+          );
+          return {
+            triggered: st.spoken.length + st.audioPlayCount,
+            active: st.speaking || st.audioPlaying,
+            spokenTexts: st.spoken.map(item => item.text),
+          };
+        })
+        .toMatchObject({ triggered: 1, active: true });
+
+      const preSwitchState = await pageA.evaluate(
+        () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
+      );
+      if (preSwitchState.spoken.length > 0) {
+        expect(preSwitchState.spoken).toEqual([
+          { text: 'Thông báo mới đọc thành tiếng một lần', lang: 'vi-VN', voiceLang: 'vi-VN' },
+        ]);
+      }
 
       await directRoomItemA.click();
       await expect(convPanelA.locator('.chat-heading-title h2')).toHaveText(userB);
@@ -663,6 +735,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
         () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
       );
       expect(afterSwitchTts.speaking).toBe(false);
+      expect(afterSwitchTts.audioPlaying).toBe(false);
       expect(afterSwitchTts.cancelCount).toBeGreaterThanOrEqual(1);
       expect(afterSwitchTts.cancelCount).toBeGreaterThan(cancelCountBeforeSwitch);
 
@@ -678,7 +751,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       const afterReopenTts = await pageA.evaluate(
         () => (window as unknown as { __ttsTestState: TtsTestState }).__ttsTestState,
       );
-      expect(afterReopenTts.spoken).toHaveLength(1);
+      expect(afterReopenTts.spoken.length + afterReopenTts.audioPlayCount).toBe(1);
 
       // 6. AI Conversation Summary with real Ollama model (POST /api/v1/conversations/{id}/summary)
       await convPanelA.getByTestId('toggle-ai-summary').click();
