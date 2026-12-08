@@ -43,7 +43,7 @@ jobs:
         run: npx --yes @stoplight/spectral-cli lint webchat/contracts/openapi.yaml
 
       - name: Validate AsyncAPI
-        run: npx --yes @asyncapi/cli validate contracts/asyncapi.yaml
+        run: npx --yes @asyncapi/cli@4.1.1 validate contracts/asyncapi.yaml
 
       - name: Backend lint and unit tests
         run: |
