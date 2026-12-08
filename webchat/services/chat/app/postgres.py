@@ -26,6 +26,11 @@ def utc(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def summary_messages(newest_first):
+    return [{"seq": row["seq"], "username": row["sender_username"],
+             "sent_at": utc(row["created_at"]), "text": row["text"]} for row in reversed(newest_first)]
+
+
 def search_text(value):
     return normalize("NFC", normalize("NFC", value).casefold())
 
@@ -92,6 +97,61 @@ class Postgres:
 
     async def read_state(self, room, user_id):
         return dict(await self.pool.fetchrow(READ_STATE_SQL, room, user_id))
+
+    async def open_conversation(self, room, user_id, visit_id):
+        async with self.pool.acquire() as db, db.transaction():
+            await db.execute("""INSERT INTO chat.conversation_counter (conversation_id) VALUES ($1)
+                                ON CONFLICT DO NOTHING""", room)
+            await db.execute("""INSERT INTO chat.read_markers (conversation_id, user_id, last_read_seq)
+                                VALUES ($1, $2, 0) ON CONFLICT DO NOTHING""", room, user_id)
+            await db.fetchval("""SELECT last_read_seq FROM chat.read_markers
+                                 WHERE conversation_id=$1 AND user_id=$2 FOR UPDATE""", room, user_id)
+            count = await db.fetchval("""SELECT unread_text_count FROM chat.conversation_visits
+                                         WHERE conversation_id=$1 AND user_id=$2 AND visit_id=$3""",
+                                      room, user_id, visit_id)
+            if count is None:
+                before = await db.fetchrow(READ_STATE_SQL, room, user_id)
+                count = before["unread_text_count"]
+                await db.execute("""INSERT INTO chat.conversation_visits
+                    (conversation_id, user_id, visit_id, last_read_seq, latest_seq, unread_text_count)
+                    VALUES ($1,$2,$3,$4,$5,$6)""",
+                    room, user_id, visit_id, before["last_read_seq"], before["latest_seq"], count)
+                await db.execute("""UPDATE chat.read_markers SET last_read_seq=$3
+                                    WHERE conversation_id=$1 AND user_id=$2""", room, user_id, before["latest_seq"])
+            current = await db.fetchrow(READ_STATE_SQL, room, user_id)
+            return {**current, "opened_unread_count": count}
+
+    async def unread_summary_source(self, room, user_id, visit_id=None):
+        async with self.pool.acquire() as db, db.transaction(isolation="repeatable_read", readonly=True):
+            state = await db.fetchrow("""
+                SELECT last_read_seq, latest_seq, unread_text_count FROM chat.conversation_visits
+                WHERE conversation_id=$1 AND user_id=$2 AND ($3::uuid IS NULL OR visit_id=$3)
+                ORDER BY position DESC LIMIT 1""", room, user_id, visit_id)
+            if state is None:
+                if visit_id is not None:
+                    raise ChatError("NOT_FOUND", 404, "Conversation visit not found.")
+                state = await db.fetchrow(READ_STATE_SQL, room, user_id)
+            rows = await db.fetch("""
+                SELECT seq, sender_username, created_at, content->>'text' AS text
+                FROM chat.messages
+                WHERE conversation_id = $1 AND sender_id <> $2 AND content->>'type' = 'text'
+                  AND seq > $3 AND seq <= $4
+                ORDER BY seq DESC LIMIT 100
+            """, room, user_id, state["last_read_seq"], state["latest_seq"])
+        return state, summary_messages(rows)
+
+    async def range_summary_source(self, room, start_at, end_before, limit):
+        rows = await self.pool.fetch("""
+            WITH eligible AS NOT MATERIALIZED (
+                SELECT seq, sender_username, created_at, content->>'text' AS text
+                FROM chat.messages
+                WHERE conversation_id = $1 AND content->>'type' = 'text'
+                  AND created_at >= $2 AND created_at < $3
+            )
+            SELECT eligible.*, (SELECT count(*) FROM eligible) AS total
+            FROM eligible ORDER BY created_at DESC, seq DESC LIMIT $4
+        """, room, start_at, end_before, limit)
+        return (rows[0]["total"] if rows else 0), summary_messages(rows)
 
     async def advance_read_state(self, room, user_id, through_seq):
         # Zero is already covered by every marker, including the default in an empty room.
