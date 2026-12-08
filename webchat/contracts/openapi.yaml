@@ -1232,7 +1232,7 @@ paths:
             schema: { $ref: '#/components/schemas/ConversationVisit' }
       responses:
         '200':
-          description: Current read state and the number of eligible texts at entry.
+          description: Current read state and the number of eligible text and voice messages at entry.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OpenReadState' }
@@ -1351,11 +1351,11 @@ paths:
     post:
       tags: [Chat]
       operationId: createConversationSummary
-      summary: Summarize conversation text within a time range
+      summary: Summarize text and voice messages within a time range
       description: |
         Includes all senders and read states in [start_at, end_before). Selects the newest
-        limit texts by send time, breaking ties by seq, and summarizes in chronological order.
-        An empty range skips the model call. The read marker is preserved.
+        limit text or voice messages by send time, breaking ties by seq, and summarizes in chronological order.
+        Voice recordings are transcribed locally. An empty range or silent audio alone skips the LLM call. The read marker is preserved.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/ConversationId'
@@ -1366,7 +1366,7 @@ paths:
             schema: { $ref: '#/components/schemas/SummaryRange' }
       responses:
         '200':
-          description: Summary and the number of older matching texts omitted by the limit
+          description: Summary and the number of older matching messages omitted by the limit
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MessageSummary' }
@@ -1394,10 +1394,10 @@ paths:
     post:
       tags: [Chat]
       operationId: createUnreadSummary
-      summary: Summarize unread text from other people
+      summary: Summarize unread text and voice messages from other people
       description: |
-        Summarizes the newest 100 incoming texts unread at entry, in ascending seq.
-        With no body, uses the latest visit for this member, or current unread texts before their first visit.
+        Summarizes up to 100 latest incoming text or voice messages unread at entry, in ascending seq.
+        With no body, uses the latest visit for this member, or current unread text and voice messages before their first visit.
         An unknown visit returns 404. Empty ranges skip the LLM.
       requestBody:
         required: false

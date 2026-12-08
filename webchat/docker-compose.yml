@@ -142,6 +142,8 @@ services:
       retries: 10
 
   chat:
+    volumes:
+      - whisper_models:/home/chat/.cache/huggingface
     build:
       context: ./services/chat
       target: runtime
@@ -211,6 +213,7 @@ services:
       start_period: 5s
 
 volumes:
+  whisper_models:
   ollama_models:
   identity_db_data:
   social_db_data:

@@ -109,13 +109,26 @@ class OllamaSummarizer:
         return summary
 
 
+async def summarize_sources(app_state, selected):
+    sources = []
+    for item in selected:
+        if "audio_id" in item:
+            transcript = await app_state.transcriber.text(item["audio_id"])
+            if not transcript:
+                continue
+            item = {"seq": item["seq"], "username": item["username"], "sent_at": item["sent_at"], "text": transcript}
+        sources.append(item)
+    summary = await app_state.summarizer.summarize(sources) if sources else None
+    return sources, summary
+
+
 @router.post("/unread-summary", response_model=UnreadSummary, operation_id="createUnreadSummary")
 async def create_unread_summary(request: Request, conversation_id: UUID, user: ReadMember, visit: ConversationVisit | None = None):
-    state, messages = await request.app.state.store.unread_summary_source(conversation_id, user.id, visit.visit_id if visit else None)
-    summary = await request.app.state.summarizer.summarize(messages) if messages else None
+    state, selected = await request.app.state.store.unread_summary_source(conversation_id, user.id, visit.visit_id if visit else None)
+    messages, summary = await summarize_sources(request.app.state, selected)
     return UnreadSummary(
         status="ready" if messages else "empty", summary=summary,
-        source_count=len(messages), omitted_count=state["unread_text_count"] - len(messages),
+        source_count=len(messages), omitted_count=state["source_total"] - len(selected),
         last_read_seq=state["last_read_seq"], snapshot_seq=state["latest_seq"],
         source_from_seq=messages[0]["seq"] if messages else None,
         source_to_seq=messages[-1]["seq"] if messages else None,
@@ -124,8 +137,8 @@ async def create_unread_summary(request: Request, conversation_id: UUID, user: R
 
 @router.post("/summary", response_model=MessageSummary, operation_id="createConversationSummary")
 async def create_conversation_summary(request: Request, conversation_id: UUID, user: ReadMember, filters: SummaryRange):
-    total, messages = await request.app.state.store.range_summary_source(
+    total, selected = await request.app.state.store.range_summary_source(
         conversation_id, filters.start_at, filters.end_before, filters.limit)
-    summary = await request.app.state.summarizer.summarize(messages) if messages else None
+    messages, summary = await summarize_sources(request.app.state, selected)
     return MessageSummary(status="ready" if messages else "empty", summary=summary,
-                          source_count=len(messages), omitted_count=total - len(messages))
+                          source_count=len(messages), omitted_count=total - len(selected))

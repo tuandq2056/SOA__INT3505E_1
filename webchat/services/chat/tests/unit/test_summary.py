@@ -1,4 +1,6 @@
+import io
 import json
+import wave
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -9,6 +11,26 @@ from fastapi.testclient import TestClient
 from app.domain import ChatError, User
 from app.main import create_app
 from app.summary import OllamaSummarizer
+from app.transcription import VoiceTranscriber
+
+
+def test_whisper_accepts_the_uploaded_audio_format_without_downloading_weights():
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as writer:
+        writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        writer.writeframes(b"\0\0" * 16000)
+    objects = Mock()
+    objects.get.return_value = wav.getvalue()
+    transcriber = VoiceTranscriber(None, objects)
+    transcriber.model = Mock()
+
+    def transcribe(audio, **options):
+        assert audio.shape == (16000,) and audio.dtype == "float32"
+        assert options == {"task": "transcribe", "multilingual": True, "vad_filter": True}
+        return iter([Mock(text=" Xin chào. "), Mock(text=" Hello. ")]), None
+
+    transcriber.model.transcribe.side_effect = transcribe
+    assert transcriber._transcribe("voice") == "Xin chào. Hello."
 
 
 def test_range_summary_validates_filters_and_authorizes_before_reading():
@@ -54,7 +76,7 @@ def test_summary_endpoint_returns_snapshot_and_calls_ollama_only_for_unread_text
     app.state.store = AsyncMock()
     messages = [{"seq": 4, "text": "Chốt lịch họp"}] if has_messages else []
     app.state.store.unread_summary_source.return_value = (
-        {"unread_text_count": len(messages), "last_read_seq": 3, "latest_seq": 7}, messages)
+        {"source_total": len(messages), "last_read_seq": 3, "latest_seq": 7}, messages)
     app.state.summarizer = AsyncMock()
     app.state.summarizer.summarize.return_value = "Chốt lịch họp."
     response = TestClient(app).post(f"/api/v1/conversations/{room}/unread-summary",

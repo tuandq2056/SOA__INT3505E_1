@@ -62,6 +62,7 @@ class Attachment(Base):
     media_type: Mapped[str] = mapped_column(sa.Text)
     byte_size: Mapped[int]
     duration_ms: Mapped[int | None]
+    transcript: Mapped[str | None] = mapped_column(sa.Text)
     upload_complete: Mapped[bool] = mapped_column(server_default=sa.true())
     expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True),
                                                 server_default=sa.text("now() + interval '24 hours'"))
@@ -70,8 +71,9 @@ class Attachment(Base):
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
-        sa.Index("messages_text_time", "conversation_id", "created_at", "seq",
-                 postgresql_where=sa.text("content->>'type' = 'text'")),
+        sa.Index("messages_summary_time", "conversation_id", "created_at", "seq",
+                 postgresql_where=sa.text(
+                     "content->>'type' = 'text' OR (content->>'type' = 'audio' AND attachment_id IS NOT NULL)")),
         sa.UniqueConstraint("conversation_id", "seq"),
         sa.UniqueConstraint("conversation_id", "sender_id", "client_message_id"),
     )

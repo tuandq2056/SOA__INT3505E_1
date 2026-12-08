@@ -21,6 +21,8 @@ READ_STATE_SQL = """
                            WHERE conversation_id = $1 AND user_id = $2), 0) AS last_read_seq) AS marker
 """
 
+SUMMARY_ELIGIBLE = "(content->>'type' = 'text' OR (content->>'type' = 'audio' AND attachment_id IS NOT NULL))"
+
 
 def utc(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -28,7 +30,9 @@ def utc(value):
 
 def summary_messages(newest_first):
     return [{"seq": row["seq"], "username": row["sender_username"],
-             "sent_at": utc(row["created_at"]), "text": row["text"]} for row in reversed(newest_first)]
+             "sent_at": utc(row["created_at"]), "text": row["text"],
+             **({"audio_id": row["attachment_id"]} if row["attachment_id"] else {})}
+            for row in reversed(newest_first)]
 
 
 def search_text(value):
@@ -116,20 +120,23 @@ class Postgres:
                                 VALUES ($1, $2, 0) ON CONFLICT DO NOTHING""", room, user_id)
             await db.fetchval("""SELECT last_read_seq FROM chat.read_markers
                                  WHERE conversation_id=$1 AND user_id=$2 FOR UPDATE""", room, user_id)
-            count = await db.fetchval("""SELECT unread_text_count FROM chat.conversation_visits
+            before = await db.fetchrow("""SELECT last_read_seq, latest_seq, unread_text_count FROM chat.conversation_visits
                                          WHERE conversation_id=$1 AND user_id=$2 AND visit_id=$3""",
                                       room, user_id, visit_id)
-            if count is None:
+            if before is None:
                 before = await db.fetchrow(READ_STATE_SQL, room, user_id)
-                count = before["unread_text_count"]
                 await db.execute("""INSERT INTO chat.conversation_visits
                     (conversation_id, user_id, visit_id, last_read_seq, latest_seq, unread_text_count)
                     VALUES ($1,$2,$3,$4,$5,$6)""",
-                    room, user_id, visit_id, before["last_read_seq"], before["latest_seq"], count)
+                    room, user_id, visit_id, before["last_read_seq"], before["latest_seq"], before["unread_text_count"])
                 await db.execute("""UPDATE chat.read_markers SET last_read_seq=$3
                                     WHERE conversation_id=$1 AND user_id=$2""", room, user_id, before["latest_seq"])
             current = await db.fetchrow(READ_STATE_SQL, room, user_id)
-            return {**current, "opened_unread_count": count}
+            voices = await db.fetchval("""SELECT count(*) FROM chat.messages
+                WHERE conversation_id=$1 AND sender_id<>$2 AND seq>$3 AND seq<=$4
+                  AND content->>'type'='audio' AND attachment_id IS NOT NULL""",
+                room, user_id, before["last_read_seq"], before["latest_seq"])
+            return {**current, "opened_unread_count": before["unread_text_count"] + voices}
 
     async def unread_summary_source(self, room, user_id, visit_id=None):
         async with self.pool.acquire() as db, db.transaction(isolation="repeatable_read", readonly=True):
@@ -141,21 +148,22 @@ class Postgres:
                 if visit_id is not None:
                     raise ChatError("NOT_FOUND", 404, "Conversation visit not found.")
                 state = await db.fetchrow(READ_STATE_SQL, room, user_id)
-            rows = await db.fetch("""
-                SELECT seq, sender_username, created_at, content->>'text' AS text
+            rows = await db.fetch(f"""
+                SELECT seq, sender_username, created_at, content->>'text' AS text, attachment_id,
+                       count(*) OVER () AS total
                 FROM chat.messages
-                WHERE conversation_id = $1 AND sender_id <> $2 AND content->>'type' = 'text'
+                WHERE conversation_id = $1 AND sender_id <> $2 AND {SUMMARY_ELIGIBLE}
                   AND seq > $3 AND seq <= $4
                 ORDER BY seq DESC LIMIT 100
             """, room, user_id, state["last_read_seq"], state["latest_seq"])
-        return state, summary_messages(rows)
+        return {**state, "source_total": rows[0]["total"] if rows else 0}, summary_messages(rows)
 
     async def range_summary_source(self, room, start_at, end_before, limit):
-        rows = await self.pool.fetch("""
+        rows = await self.pool.fetch(f"""
             WITH eligible AS NOT MATERIALIZED (
-                SELECT seq, sender_username, created_at, content->>'text' AS text
+                SELECT seq, sender_username, created_at, content->>'text' AS text, attachment_id
                 FROM chat.messages
-                WHERE conversation_id = $1 AND content->>'type' = 'text'
+                WHERE conversation_id = $1 AND {SUMMARY_ELIGIBLE}
                   AND created_at >= $2 AND created_at < $3
             )
             SELECT eligible.*, (SELECT count(*) FROM eligible) AS total

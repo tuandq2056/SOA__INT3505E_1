@@ -1,6 +1,8 @@
 import asyncio
 import os
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import asyncpg
@@ -8,6 +10,8 @@ import pytest
 
 from app.domain import ChatError
 from app.postgres import Postgres
+from app.summary import summarize_sources
+from app.transcription import VoiceTranscriber
 
 
 @pytest.mark.asyncio
@@ -25,7 +29,8 @@ async def test_summary_selects_newest_unread_texts_in_order_and_preserves_marker
         """, room, reader, sender)
         before = await store.advance_read_state(room, reader, 2)
         state, messages = await store.unread_summary_source(room, reader)
-        assert dict(state) == before == {"last_read_seq": 2, "latest_seq": 108, "unread_text_count": 103}
+        assert state == {**before, "source_total": 103}
+        assert before == {"last_read_seq": 2, "latest_seq": 108, "unread_text_count": 103}
         assert [message["seq"] for message in messages] == [*range(6, 105), 108]
         assert messages[-1]["username"] == "sender" and messages[-1]["text"] == "108"
         assert messages[-1]["sent_at"].endswith("Z")
@@ -81,3 +86,42 @@ async def test_range_uses_send_time_and_limit_including_own_read_texts():
             assert [row["seq"] for row in source] == list(range(152 - limit, 152))
         assert await store.range_summary_source(room, start - timedelta(days=2), start - timedelta(days=1), 20) == (0, [])
         assert await store.read_state(room, user) == before
+
+
+@pytest.mark.asyncio
+async def test_voice_only_visit_and_mixed_range_share_the_cached_transcript():
+    room, reader, sender, voice = (uuid4() for _ in range(4))
+    async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1) as pool:
+        store = Postgres(pool)
+        await pool.execute("INSERT INTO chat.conversation_counter VALUES ($1, 2)", room)
+        await pool.execute("""INSERT INTO chat.attachments
+            (id, conversation_id, uploader_id, object_key, kind, file_name, media_type, byte_size, duration_ms)
+            VALUES ($1,$2,$3,$4,'audio','voice.wav','audio/wav',100,1000)""", voice, room, sender, str(voice))
+        await pool.execute("""INSERT INTO chat.messages
+            (id, conversation_id, seq, sender_id, sender_username, client_message_id, content, attachment_id)
+            VALUES (gen_random_uuid(),$1,1,$2,'reader',gen_random_uuid(),'{"type":"text","text":"Meeting"}',NULL),
+                   (gen_random_uuid(),$1,2,$3,'sender',gen_random_uuid(),'{"type":"audio"}',$4)""",
+            room, reader, sender, voice)
+        visit = uuid4()
+        assert (await store.open_conversation(room, reader, visit))["opened_unread_count"] == 1
+        state, unread = await store.unread_summary_source(room, reader, visit)
+        assert state["source_total"] == 1 and [m["audio_id"] for m in unread] == [voice]
+        start = datetime.fromisoformat(unread[0]["sent_at"]) - timedelta(hours=1)
+        total, both = await store.range_summary_source(room, start, start + timedelta(hours=2), 2)
+        assert total == 2 and [m["seq"] for m in both] == [1, 2]
+        assert (await store.range_summary_source(room, start, start + timedelta(hours=2), 1))[1] == unread
+        app = SimpleNamespace(transcriber=VoiceTranscriber(pool, None), summarizer=AsyncMock())
+        app.transcriber._transcribe = Mock(side_effect=OSError("storage temporarily unavailable"))
+        with pytest.raises(ChatError, match="Chưa chép được tin thoại"):
+            await summarize_sources(app, both)
+        assert await pool.fetchval("SELECT transcript IS NULL FROM chat.attachments WHERE id=$1", voice)
+        app.summarizer.summarize.assert_not_awaited()
+        app.transcriber._transcribe = Mock(return_value="Họp lúc chín giờ. See you there.")
+        await asyncio.gather(summarize_sources(app, unread), summarize_sources(app, both))
+        app.transcriber._transcribe.assert_called_once_with(str(voice))
+        assert any([m["text"] for m in call.args[0]] == ["Meeting", "Họp lúc chín giờ. See you there."]
+                   for call in app.summarizer.summarize.await_args_list)
+        await pool.execute("UPDATE chat.attachments SET transcript='' WHERE id=$1", voice)
+        app.summarizer.summarize.reset_mock()
+        assert await summarize_sources(app, unread) == ([], None)
+        app.summarizer.summarize.assert_not_awaited()
