@@ -178,6 +178,10 @@ const messages: Record<string, string> = {
   INVALID_RANGE: 'Phạm vi truy vấn tin nhắn không hợp lệ.',
   INVALID_MEMBERS: 'Danh sách thành viên chưa hợp lệ (cần chọn ít nhất 2 người bạn).',
   UNSUPPORTED_MEDIA_TYPE: 'Định dạng tệp hoặc bản ghi âm không được hỗ trợ.',
+  GOOGLE_DISABLED: 'Đăng nhập Google chưa được bật trên máy chủ.',
+  GOOGLE_UNAVAILABLE: 'Dịch vụ đăng nhập Google tạm thời không khả dụng. Vui lòng thử lại.',
+  GOOGLE_CODE_INVALID: 'Mã xác thực Google không hợp lệ hoặc đã hết hạn.',
+  OAUTH_STATE_INVALID: 'Phiên xác thực Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
   INVALID_ATTACHMENT: 'Tệp đính kèm không hợp lệ hoặc bản ghi âm vượt quá 300 giây.',
   ATTACHMENT_NOT_FOUND: 'Không tìm thấy tệp đính kèm hoặc tệp đã hết hạn.',
   ATTACHMENT_KIND_MISMATCH: 'Loại tệp đính kèm không khớp với tin nhắn.',
@@ -232,6 +236,7 @@ interface RequestOptions {
   apiVersion?: 'v1' | 'v2'
   body?: unknown
   accessToken?: string
+  credentials?: RequestCredentials
   headers?: Record<string, string>
   signal?: AbortSignal
 }
@@ -268,11 +273,12 @@ async function readErrorResponse(response: Response, signal?: AbortSignal): Prom
 
 async function request<T>(
   path: string,
-  { method = 'GET', apiVersion = 'v1', body, accessToken, headers, signal }: RequestOptions = {},
+  { method = 'GET', apiVersion = 'v1', body, accessToken, credentials, headers, signal }: RequestOptions = {},
 ): Promise<T> {
   const isFormData = body instanceof FormData
   const response = await fetchApi(`${apiBaseUrl}/api/${apiVersion}${path}`, {
     method,
+    ...(credentials ? { credentials } : {}),
     headers: {
       Accept: 'application/json',
       ...(body === undefined || isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -304,6 +310,18 @@ function validateUser(user: PublicUser): PublicUser {
     throw new ApiError('INVALID_RESPONSE')
   }
   return user
+}
+
+function validateTokenResponse(result: TokenResponse): TokenResponse {
+  if (
+    !result ||
+    typeof result.access_token !== 'string' ||
+    !result.access_token ||
+    result.token_type !== 'Bearer' ||
+    !Number.isFinite(result.expires_in) ||
+    result.expires_in <= 0
+  ) throw new ApiError('INVALID_RESPONSE')
+  return result
 }
 
 function queryString(query: Record<string, string | number | undefined>): string {
@@ -340,16 +358,33 @@ export const api = {
   },
 
   async login(credentials: Credentials, signal?: AbortSignal): Promise<TokenResponse> {
-    const result = await request<TokenResponse>('/auth/login', { method: 'POST', body: credentials, signal })
-    if (
-      !result ||
-      typeof result.access_token !== 'string' ||
-      !result.access_token ||
-      result.token_type !== 'Bearer' ||
-      !Number.isFinite(result.expires_in) ||
-      result.expires_in <= 0
-    ) throw new ApiError('INVALID_RESPONSE')
-    return result
+    return validateTokenResponse(await request<TokenResponse>('/auth/login', { method: 'POST', body: credentials, signal }))
+  },
+
+  async checkGoogleAuthStart(signal?: AbortSignal): Promise<string> {
+    const startUrl = `${apiBaseUrl}/api/v1/auth/google/start`
+    const response = await fetchApi(startUrl, {
+      method: 'GET',
+      credentials: 'include',
+      redirect: 'manual',
+      signal,
+    })
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      return startUrl
+    }
+    if (!response.ok) return readErrorResponse(response, signal)
+    return response.url || startUrl
+  },
+
+  async googleExchange(code: string, state: string, signal?: AbortSignal): Promise<TokenResponse> {
+    return validateTokenResponse(
+      await request<TokenResponse>('/auth/google/exchange', {
+        method: 'POST',
+        credentials: 'include',
+        body: { code, state },
+        signal,
+      }),
+    )
   },
 
   async getMe(accessToken: string, signal?: AbortSignal): Promise<PublicUser> {

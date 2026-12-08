@@ -147,4 +147,32 @@ describe('API contract', () => {
       body: JSON.stringify({ display_name: 'Long Mới' }),
     })
   })
+
+  it('checks google oauth start and exchanges callback code with flow cookie credentials', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ type: 'opaqueredirect', status: 0, ok: false, url: '' } as Response)
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'GOOGLE_DISABLED', message: 'Disabled' },
+      }), { status: 501, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        access_token: 'google-jwt',
+        token_type: 'Bearer',
+        expires_in: 3600,
+      })))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(api.checkGoogleAuthStart()).resolves.toBe(`${apiBaseUrl}/api/v1/auth/google/start`)
+    expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'GET', credentials: 'include', redirect: 'manual' })
+
+    await expect(api.checkGoogleAuthStart()).rejects.toMatchObject({ code: 'GOOGLE_DISABLED', status: 501 })
+
+    const token = await api.googleExchange('auth-code', 'auth-state')
+    expect(token.access_token).toBe('google-jwt')
+    expect(fetch.mock.calls[2][0]).toBe(`${apiBaseUrl}/api/v1/auth/google/exchange`)
+    expect(fetch.mock.calls[2][1]).toMatchObject({
+      method: 'POST',
+      credentials: 'include',
+      body: JSON.stringify({ code: 'auth-code', state: 'auth-state' }),
+    })
+  })
 })
