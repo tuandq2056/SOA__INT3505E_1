@@ -456,6 +456,51 @@ svg {
   margin-top:26px
 }
 
+.auth-divider {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  margin:18px 0 14px;
+  color:#8f9dad;
+  font-size:.78rem
+}
+
+.auth-divider::before,.auth-divider::after {
+  content:'';
+  flex:1;
+  height:1px;
+  background:#e6edf5
+}
+
+.google-auth-button {
+  width:100%;
+  min-height:48px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  padding:0 16px;
+  border:1px solid #d9e3ee;
+  border-radius:10px;
+  background:#ffffff;
+  color:#253647;
+  font-size:.9rem;
+  font-weight:580;
+  cursor:pointer;
+  transition:background .15s,border-color .15s,box-shadow .15s
+}
+
+.google-auth-button:hover:not(:disabled) {
+  background:#f7fbff;
+  border-color:#b4cde6;
+  box-shadow:0 4px 14px #1d4e8010
+}
+
+.google-auth-button:disabled {
+  opacity:.65;
+  cursor:not-allowed
+}
+
 .auth-switch {
   text-align:center;
   margin-top:21px;

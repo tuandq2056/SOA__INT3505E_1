@@ -22,6 +22,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 afterEach(() => {
@@ -225,5 +226,39 @@ describe('authentication lifecycle', () => {
     expect(result.current.profile).toEqual(updatedV2)
     expect(fetch.mock.calls[2][0]).toMatch(/\/api\/v2\/users\/me$/)
     expect(fetch.mock.calls[2][1].method).toBe('PATCH')
+  })
+
+  it('exchanges google callback query parameters once even under StrictMode and signs the user in', async () => {
+    window.history.replaceState(null, '', '/auth/google/callback?code=g-code&state=g-state')
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response(token('google-token')))
+      .mockResolvedValueOnce(response(currentUser))
+    vi.stubGlobal('fetch', fetch)
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <StrictMode><AuthProvider>{children}</AuthProvider></StrictMode>
+    )
+    const { result } = renderHook(() => useAuth(), { wrapper })
+    await waitFor(() => expect(result.current.status).toBe('authenticated'))
+    expect(result.current.accessToken).toBe('google-token')
+    expect(result.current.user).toEqual(currentUser)
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[0][0]).toMatch(/\/api\/v1\/auth\/google\/exchange$/)
+  })
+
+  it('surfaces a friendly message on #/login when google login is cancelled', async () => {
+    window.history.replaceState(null, '', '/?error=access_denied')
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(result.current.status).toBe('anonymous'))
+    expect(result.current.sessionMessage).toContain('hủy đăng nhập bằng Google')
+    expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('#/login')
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
