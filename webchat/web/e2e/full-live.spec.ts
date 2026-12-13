@@ -1,4 +1,34 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
+
+function captureReloadMessages(page: Page) {
+  const bySeq = new Map<number, string>();
+  const parses: Promise<void>[] = [];
+  const onResponse = (res: Response) => {
+    if (
+      res.request().method() === 'GET' &&
+      /\/api\/v1\/conversations\/[^/]+\/messages(?:\?|$)/.test(res.url()) &&
+      res.status() === 200
+    ) {
+      parses.push(
+        res.json().then((body: { items?: Array<{ id: string; seq: number }> }) => {
+          for (const item of body.items ?? []) {
+            bySeq.set(item.seq, item.id);
+          }
+        }),
+      );
+    }
+  };
+  page.on('response', onResponse);
+  return {
+    async finalize() {
+      await Promise.all(parses);
+      page.off('response', onResponse);
+      return [...bySeq.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([seq, id]) => ({ seq, id }));
+    },
+  };
+}
 
 /**
  * Full Live UI E2E (No Mock):
@@ -126,18 +156,48 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await expect(convPanelB.getByTestId('message-receipt')).toContainText('Đã đọc', { timeout: 10_000 });
       await expect(convPanelB.getByRole('button', { name: 'Đánh dấu đã đọc' })).toHaveCount(0);
 
-      // 8. User B reloads page -> views latest 30, scrolls .message-area scrollbar up to top to auto-paginate older messages (before_seq)
-      await pageB.reload();
+      // 8. Both browsers reload page -> view latest 30, scroll .message-area to top to auto-paginate older messages, and verify matching message.id & seq order
+      const captureA = captureReloadMessages(pageA);
+      const captureB = captureReloadMessages(pageB);
+      await Promise.all([pageA.reload(), pageB.reload()]);
+
+      await expect(pageA.locator('.conversation-item', { hasText: userB })).toBeVisible({ timeout: 10_000 });
+      await pageA.locator('.conversation-item', { hasText: userB }).click();
+      await expect(convPanelA.locator('[data-testid="message"]').last()).toContainText('Tin 31 từ A', { timeout: 10_000 });
+      await expect(convPanelA.getByRole('button', { name: 'Xem tin nhắn trước đó', exact: true })).toBeVisible();
+      await convPanelA.locator('.message-area').evaluate((el: HTMLElement) => {
+        el.scrollTop = 0;
+        el.dispatchEvent(new Event('scroll'));
+      });
+      await expect(convPanelA.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Tin 1: Xin chào realtime từ A', { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message')).toHaveCount(32, { timeout: 10_000 });
+
       await expect(pageB.locator('.conversation-item', { hasText: userA })).toBeVisible({ timeout: 10_000 });
       await pageB.locator('.conversation-item', { hasText: userA }).click();
       await expect(convPanelB.locator('[data-testid="message"]').last()).toContainText('Tin 31 từ A', { timeout: 10_000 });
-
       await expect(convPanelB.getByRole('button', { name: 'Xem tin nhắn trước đó', exact: true })).toBeVisible();
       await convPanelB.locator('.message-area').evaluate((el: HTMLElement) => {
         el.scrollTop = 0;
         el.dispatchEvent(new Event('scroll'));
       });
       await expect(convPanelB.locator('.message-list[aria-label="Lịch sử tin nhắn"]')).toContainText('Tin 1: Xin chào realtime từ A', { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message')).toHaveCount(32, { timeout: 10_000 });
+
+      const orderedApiA = await captureA.finalize();
+      const orderedApiB = await captureB.finalize();
+      expect(orderedApiA).toHaveLength(32);
+      expect(orderedApiA.map(item => item.seq)).toEqual(Array.from({ length: 32 }, (_, idx) => idx + 1));
+      expect(orderedApiB).toEqual(orderedApiA);
+
+      const domIdsA = await convPanelA
+        .locator('[data-testid="message"]')
+        .evaluateAll(elements => elements.map(el => el.getAttribute('data-message-id')));
+      const domIdsB = await convPanelB
+        .locator('[data-testid="message"]')
+        .evaluateAll(elements => elements.map(el => el.getAttribute('data-message-id')));
+      expect(domIdsA).toEqual(orderedApiA.map(item => item.id));
+      expect(domIdsB).toEqual(orderedApiB.map(item => item.id));
+      expect(domIdsA).toEqual(domIdsB);
     } finally {
       await ctxA.close();
       await ctxB.close();
@@ -310,8 +370,10 @@ test.describe('Full Live UI E2E (No Mock)', () => {
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
+    const ctxC = await browser.newContext();
     const pageA = await ctxA.newPage();
     const pageB = await ctxB.newPage();
+    const pageC = await ctxC.newPage();
 
     await pageA.addInitScript(() => {
       interface FakeVoice {
@@ -492,6 +554,19 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       expect(loginCRes.status()).toBe(200);
       const { access_token: tokenC } = (await loginCRes.json()) as { access_token: string };
 
+      await pageC.goto('/#/login');
+      await pageC.getByLabel('Tên đăng nhập', { exact: true }).fill(userC);
+      await pageC.getByLabel('Mật khẩu', { exact: true }).fill(password);
+      await pageC.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+      await expect(pageC.getByRole('button', { name: 'Bạn bè', exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(pageC.locator('.sidebar-account')).toContainText(userC);
+
+      const loginARes = await request.post(`${gateway}/api/v1/auth/login`, {
+        data: { username: userA, password },
+      });
+      expect(loginARes.status()).toBe(200);
+      const { access_token: tokenA } = (await loginARes.json()) as { access_token: string };
+
       const lookupARes = await request.get(`${gateway}/api/v1/users/by-username/${encodeURIComponent(userA)}`, {
         headers: { Authorization: `Bearer ${tokenC}` },
       });
@@ -564,7 +639,18 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await pageA.getByRole('button', { name: 'Tải lại danh sách bạn bè hoặc lời mời', exact: true }).click();
       await expect(panelA.getByRole('button', { name: `Nhắn tin với ${userB}`, exact: true })).toBeVisible({ timeout: 10_000 });
       await expect(panelA.getByTestId('friend-row').filter({ hasText: userC })).toBeVisible({ timeout: 10_000 });
+      const directResPromise = pageA.waitForResponse(
+        res => res.url().includes('/api/v1/conversations/direct/') && res.request().method() === 'PUT',
+      );
       await panelA.getByRole('button', { name: `Nhắn tin với ${userB}`, exact: true }).click();
+      const directRes = await directResPromise;
+      expect([200, 201]).toContain(directRes.status());
+      const directConversation = (await directRes.json()) as {
+        id: string;
+        peer: { id: string; username: string };
+      };
+      const directConversationId = directConversation.id;
+      const userBId = directConversation.peer.id;
 
       const convPanelA = pageA.getByTestId('conversation-panel');
       await expect(convPanelA).toBeVisible();
@@ -574,6 +660,109 @@ test.describe('Full Live UI E2E (No Mock)', () => {
         .locator('.conversation-list .conversation-item')
         .filter({ has: pageA.locator('strong').getByText(userB, { exact: true }) });
       await expect(directRoomItemA).toBeVisible();
+
+      // Exchange a historical message in the An-Binh direct room so unfriend later proves history remains readable
+      const directDraftA = convPanelA.getByLabel('Tin nhắn', { exact: true });
+      await directDraftA.fill('Tin lịch sử riêng trước khi hủy kết bạn');
+      await directDraftA.press('Enter');
+      await expect(convPanelA.getByTestId('pending-message')).toHaveCount(0, { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message')).toContainText(['Tin lịch sử riêng trước khi hủy kết bạn'], { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message-receipt')).toContainText('Đã đọc', { timeout: 10_000 });
+
+      // 1b. Outsider (userC / Chi) must NOT be able to view, read, upload, or send into An-Binh's direct chat
+      await pageC.reload();
+      await expect(pageC.getByRole('button', { name: 'Tin nhắn', exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(pageC.locator('.conversation-list')).not.toContainText(userB);
+
+      const convListCRes = await request.get(`${gateway}/api/v1/conversations`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+      });
+      expect(convListCRes.status()).toBe(200);
+      const convListC = (await convListCRes.json()) as { items: Array<{ id: string }> };
+      expect(convListC.items.some(item => item.id === directConversationId)).toBe(false);
+
+      const outsiderConvRes = await request.get(`${gateway}/api/v1/conversations/${directConversationId}`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+      });
+      expect(outsiderConvRes.status()).toBe(404);
+      expect(((await outsiderConvRes.json()) as { error: { code: string } }).error.code).toBe('CONVERSATION_NOT_FOUND');
+
+      const outsiderMsgsRes = await request.get(`${gateway}/api/v1/conversations/${directConversationId}/messages`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+      });
+      expect(outsiderMsgsRes.status()).toBe(404);
+      expect(((await outsiderMsgsRes.json()) as { error: { code: string } }).error.code).toBe('CONVERSATION_NOT_FOUND');
+
+      const outsiderSummaryRes = await request.post(`${gateway}/api/v1/conversations/${directConversationId}/summary`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+        data: { start_at: '2020-01-01T00:00:00Z', end_before: '2030-01-01T00:00:00Z' },
+      });
+      expect(outsiderSummaryRes.status()).toBe(404);
+      expect(((await outsiderSummaryRes.json()) as { error: { code: string } }).error.code).toBe('CONVERSATION_NOT_FOUND');
+
+      const outsiderUploadRes = await request.post(`${gateway}/api/v1/conversations/${directConversationId}/attachments`, {
+        headers: { Authorization: `Bearer ${tokenC}` },
+        multipart: {
+          kind: 'file',
+          file: { name: 'outsider.txt', mimeType: 'text/plain', buffer: Buffer.from('blocked', 'utf-8') },
+        },
+      });
+      expect(outsiderUploadRes.status()).toBe(404);
+      expect(((await outsiderUploadRes.json()) as { error: { code: string } }).error.code).toBe('CONVERSATION_NOT_FOUND');
+
+      const outsiderWsResult = await pageC.evaluate(
+        async ({ wsUrl, token, roomId }) => {
+          return await new Promise<{ subscribeError: { code: string; retryable: boolean }; sendError: { code: string; retryable: boolean } }>((resolve, reject) => {
+            const ws = new WebSocket(wsUrl);
+            const authReqId = crypto.randomUUID();
+            const subReqId = crypto.randomUUID();
+            const sendReqId = crypto.randomUUID();
+            let subscribeError: { code: string; retryable: boolean } | null = null;
+            const timeout = window.setTimeout(() => {
+              ws.close();
+              reject(new Error('Timed out waiting for outsider WS error responses'));
+            }, 10_000);
+
+            ws.addEventListener('open', () => {
+              ws.send(JSON.stringify({ type: 'session.authenticate', request_id: authReqId, access_token: token }));
+            });
+            ws.addEventListener('message', event => {
+              const frame = JSON.parse(String(event.data)) as {
+                type: string;
+                request_id?: string;
+                code?: string;
+                retryable?: boolean;
+              };
+              if (frame.type === 'session.ready') {
+                ws.send(JSON.stringify({ type: 'conversation.subscribe', request_id: subReqId, conversation_id: roomId }));
+              } else if (frame.type === 'error' && frame.request_id === subReqId) {
+                subscribeError = { code: frame.code ?? '', retryable: Boolean(frame.retryable) };
+                ws.send(JSON.stringify({
+                  type: 'message.send',
+                  request_id: sendReqId,
+                  conversation_id: roomId,
+                  client_message_id: crypto.randomUUID(),
+                  content: { type: 'text', text: 'Tin nguoi ngoai' },
+                }));
+              } else if (frame.type === 'error' && frame.request_id === sendReqId) {
+                window.clearTimeout(timeout);
+                ws.close();
+                resolve({
+                  subscribeError: subscribeError!,
+                  sendError: { code: frame.code ?? '', retryable: Boolean(frame.retryable) },
+                });
+              }
+            });
+            ws.addEventListener('error', () => {
+              window.clearTimeout(timeout);
+              reject(new Error('Outsider WebSocket connection failed'));
+            });
+          });
+        },
+        { wsUrl: `${gateway.replace(/^http/, 'ws')}/ws/v1/chat`, token: tokenC, roomId: directConversationId },
+      );
+      expect(outsiderWsResult.subscribeError).toEqual({ code: 'CONVERSATION_NOT_FOUND', retryable: false });
+      expect(outsiderWsResult.sendError).toEqual({ code: 'NOT_SUBSCRIBED', retryable: false });
 
       // 2. Create 3-person Group via UI and verify members dialog
       await pageA.getByTestId('open-create-group').click();
@@ -603,6 +792,10 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await expect(membersDialog).toContainText(userC);
       await membersDialog.getByRole('button', { name: 'Đóng danh sách thành viên', exact: true }).click();
       await expect(membersDialog).toBeHidden();
+
+      // Verify Chi (userC) sees the 3-person group in her own browser UI while still not seeing An-Binh's direct chat
+      await expect(pageC.locator('.conversation-list')).toContainText('Nhóm Đồ Án Tuần 15', { timeout: 15_000 });
+      await expect(pageC.locator('.conversation-list')).not.toContainText(userB);
 
       // 2b. Add another friend (userD) after the group was created
       await convPanelA.getByTestId('open-add-group-members').click();
@@ -761,9 +954,104 @@ test.describe('Full Live UI E2E (No Mock)', () => {
       await convPanelA.getByTestId('submit-ai-summary').click();
       await expect(convPanelA.getByTestId('ai-summary-result')).toBeVisible({ timeout: 240_000 });
       await expect(convPanelA.getByTestId('ai-summary-result')).toContainText('tin nhắn văn bản');
+
+      // 6b. Empty AI summary (custom time range with no matching messages + unread-summary with 0 unread)
+      await convPanelA.getByRole('button', { name: 'Tùy chỉnh', exact: true }).click();
+      await convPanelA.getByLabel('Từ thời điểm', { exact: true }).fill('2020-01-01T00:00');
+      await convPanelA.getByLabel('Đến thời điểm', { exact: true }).fill('2020-01-01T01:00');
+      const emptySummaryResPromise = pageA.waitForResponse(
+        res => res.url().includes('/api/v1/conversations/') && res.url().endsWith('/summary') && res.request().method() === 'POST',
+      );
+      await convPanelA.getByTestId('submit-ai-summary').click();
+      const emptySummaryRes = await emptySummaryResPromise;
+      expect(emptySummaryRes.status()).toBe(200);
+      expect(await emptySummaryRes.json()).toEqual({
+        status: 'empty',
+        summary: null,
+        source_count: 0,
+        omitted_count: 0,
+      });
+      await expect(convPanelA.getByTestId('ai-summary-result')).toContainText(
+        'Không có tin nhắn văn bản nào trong khoảng thời gian đã chọn.',
+      );
+
+      const emptyUnreadRes = await request.post(`${gateway}/api/v1/conversations/${directConversationId}/unread-summary`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      expect(emptyUnreadRes.status()).toBe(200);
+      expect(await emptyUnreadRes.json()).toMatchObject({
+        status: 'empty',
+        summary: null,
+        source_count: 0,
+      });
+
+      // 7. Unfriend (An removes Binh): old history remains readable on both browsers, new messages are blocked
+      await pageA.getByRole('button', { name: 'Bạn bè', exact: true }).click();
+      await expect(panelA.getByRole('button', { name: `Bỏ kết bạn với ${userB}`, exact: true })).toBeVisible({ timeout: 10_000 });
+      await panelA.getByRole('button', { name: `Bỏ kết bạn với ${userB}`, exact: true }).click();
+      const removeDialog = pageA.locator('dialog.friend-remove-dialog');
+      await expect(removeDialog).toBeVisible();
+      await expect(removeDialog).toContainText(`Bỏ kết bạn với @${userB}?`);
+      await removeDialog.getByRole('button', { name: 'Bỏ kết bạn', exact: true }).click();
+      await expect(removeDialog).toBeHidden({ timeout: 10_000 });
+      await expect(panelA.getByRole('status')).toContainText(`Đã bỏ kết bạn với @${userB}.`);
+      await expect(panelA.getByTestId('friend-row').filter({ hasText: userB })).toHaveCount(0);
+
+      // Reload both browsers and open the direct conversation to verify persisted read-only history & blocked send
+      await Promise.all([pageA.reload(), pageB.reload()]);
+      const directAfterUnfriendA = pageA
+        .locator('.conversation-list .conversation-item')
+        .filter({ has: pageA.locator('strong').getByText(userB, { exact: true }) });
+      await expect(directAfterUnfriendA).toBeVisible({ timeout: 10_000 });
+      await directAfterUnfriendA.click();
+      await expect(convPanelA.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+      await expect(convPanelA.getByTestId('message')).toContainText(['Tin lịch sử riêng trước khi hủy kết bạn'], { timeout: 10_000 });
+
+      const directAfterUnfriendB = pageB
+        .locator('.conversation-list .conversation-item')
+        .filter({ has: pageB.locator('strong').getByText(userA, { exact: true }) });
+      await expect(directAfterUnfriendB).toBeVisible({ timeout: 10_000 });
+      await directAfterUnfriendB.click();
+      await expect(convPanelB.locator('.chat-connection-label')).toHaveText('Đã kết nối', { timeout: 10_000 });
+      await expect(convPanelB.getByTestId('message')).toContainText(['Tin lịch sử riêng trước khi hủy kết bạn'], { timeout: 10_000 });
+
+      // Attempt sending new message from An -> blocked with FRIENDSHIP_REQUIRED (non-retryable)
+      await convPanelA.getByLabel('Tin nhắn', { exact: true }).fill('Tin bị chặn sau khi hủy kết bạn');
+      await convPanelA.getByLabel('Tin nhắn', { exact: true }).press('Enter');
+      const failedPendingA = convPanelA.locator('[data-testid="pending-message"][data-status="failed"]');
+      await expect(failedPendingA).toHaveCount(1, { timeout: 10_000 });
+      await expect(failedPendingA).toContainText('Chưa gửi được');
+      await expect(failedPendingA).toContainText('Sending requires an active friendship.');
+      await expect(convPanelA.getByRole('button', { name: 'Gửi lại tin nhắn', exact: true })).toHaveCount(0);
+      await expect(convPanelA.locator('.chat-connection-error')).toContainText('Sending requires an active friendship.');
+
+      // Attempt sending new message from Binh -> also blocked with FRIENDSHIP_REQUIRED
+      await convPanelB.getByLabel('Tin nhắn', { exact: true }).fill('Tin của Bình sau khi hủy kết bạn');
+      await convPanelB.getByLabel('Tin nhắn', { exact: true }).press('Enter');
+      const failedPendingB = convPanelB.locator('[data-testid="pending-message"][data-status="failed"]');
+      await expect(failedPendingB).toHaveCount(1, { timeout: 10_000 });
+      await expect(failedPendingB).toContainText('Sending requires an active friendship.');
+      await expect(convPanelB.getByRole('button', { name: 'Gửi lại tin nhắn', exact: true })).toHaveCount(0);
+
+      // Verify blocked messages were NOT persisted and PUT /direct/{friend_id} returns 403 FRIENDSHIP_REQUIRED
+      const directHistoryAfterUnfriend = await request.get(`${gateway}/api/v1/conversations/${directConversationId}/messages`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      expect(directHistoryAfterUnfriend.status()).toBe(200);
+      const directMsgsJson = (await directHistoryAfterUnfriend.json()) as {
+        items: Array<{ content: { type: string; text?: string } }>;
+      };
+      expect(directMsgsJson.items.map(m => m.content.text)).toEqual(['Tin lịch sử riêng trước khi hủy kết bạn']);
+
+      const reopenDirectRes = await request.put(`${gateway}/api/v1/conversations/direct/${userBId}`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      expect(reopenDirectRes.status()).toBe(403);
+      expect(((await reopenDirectRes.json()) as { error: { code: string } }).error.code).toBe('FRIENDSHIP_REQUIRED');
     } finally {
       await ctxA.close();
       await ctxB.close();
+      await ctxC.close();
     }
   });
 });
