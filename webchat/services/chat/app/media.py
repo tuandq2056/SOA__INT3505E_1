@@ -24,6 +24,13 @@ from .security import ReadMember, SendMember
 from .upload_form import AttachmentForm
 
 router = APIRouter(prefix="/api/v1/conversations/{conversation_id}/attachments")
+ALLOWED_FILE_MIMES = frozenset({
+    "text/plain", "application/pdf",
+    "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/x-ms-bmp", "image/avif",
+    "video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/ogg",
+    "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/mp4", "audio/x-m4a",
+    "audio/webm", "audio/aac", "audio/x-hx-aac-adts", "audio/flac", "audio/x-flac",
+})
 FORMATS = {"matroska,webm": "audio/webm", "ogg": "audio/ogg", "mov,mp4,m4a,3gp,3g2,mj2": "audio/mp4",
            "mp3": "audio/mpeg", "wav": "audio/wav"}
 # These ffprobe demuxers also accept containers outside the audio allowlist.
@@ -33,7 +40,13 @@ CONTAINER_MIMES = {"audio/webm": {"audio/webm", "video/webm"},
 
 def metadata(kind, data):
     if kind == "file":
-        return magic.from_buffer(data[:8192], mime=True), None
+        mime = magic.from_buffer(data[:8192], mime=True)
+        # libmagic labels even a single printable ASCII character as binary.
+        if mime == "application/octet-stream" and len(data) == 1 and 32 <= data[0] <= 126:
+            mime = "text/plain"
+        if mime not in ALLOWED_FILE_MIMES:
+            raise ChatError("UNSUPPORTED_MEDIA_TYPE", 415, "Unsupported file type.")
+        return mime, None
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "audio"
         path.write_bytes(data)

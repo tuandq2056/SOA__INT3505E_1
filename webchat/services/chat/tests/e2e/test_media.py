@@ -141,7 +141,7 @@ async def test_upload_limits(uploader, kind, size, status, code):
 @pytest.mark.parametrize("kind,size", [("file", 1), ("file", 25 * 1024**2), ("audio", 10 * 1024**2)])
 async def test_inclusive_byte_limits(uploader, kind, size):
     http, path = uploader
-    data = recording(size - 44, 48000) if kind == "audio" else bytes(size)
+    data = recording(size - 44, 48000) if kind == "audio" else b"x" * size
     assert len(data) == size
     response = await http.post(path, data={"kind": kind}, files={"file": ("test", data)})
     assert response.status_code == 201, response.text

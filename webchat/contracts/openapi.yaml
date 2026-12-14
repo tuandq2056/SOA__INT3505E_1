@@ -1008,8 +1008,15 @@ paths:
       summary: Upload a pending attachment
       description: |
         Requires `can_send`. Exactly one `file` part. `kind=audio` accepts 1 byte–10 MiB, at most
-        300 s, and WebM/Ogg/MP4/MPEG/WAV; `kind=file` accepts 1 byte–25 MiB. Chat determines the MIME
-        type and duration. A pending attachment expires after 24 hours; uploading again creates a new id.
+        300 s, and WebM/Ogg/MP4/MPEG/WAV. For `kind=file` (1 byte–25 MiB), Chat detects the MIME
+        type from the bytes and returns 415 for types outside this list:
+        - Documents: text/plain, application/pdf.
+        - Images: image/jpeg, image/png, image/gif, image/webp, image/bmp, image/x-ms-bmp, image/avif.
+        - Video: video/mp4, video/webm, video/quicktime, video/x-m4v, video/ogg.
+        - Audio: audio/mpeg, audio/wav, audio/x-wav, audio/ogg, audio/mp4, audio/x-m4a,
+          audio/webm, audio/aac, audio/x-hx-aac-adts, audio/flac, audio/x-flac.
+
+        A pending attachment expires after 24 hours. Uploading again creates a new id.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/ConversationId'

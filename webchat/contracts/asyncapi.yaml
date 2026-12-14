@@ -295,7 +295,7 @@ components:
           required: [type, text]
           properties:
             type: { type: string, const: text }
-            text: { type: string, minLength: 1, maxLength: 4000 }
+            text: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
         - type: object
           additionalProperties: false
           required: [type, attachment_id]
