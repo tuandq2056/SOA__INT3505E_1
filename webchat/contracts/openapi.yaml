@@ -1787,7 +1787,7 @@ components:
       required: [display_name]
       properties:
         display_name:
-          type: [string, "null"]
+          type: string
           minLength: 1
           pattern: '^\s*[^\s\u0000][^\u0000]{0,63}\s*$'
 
