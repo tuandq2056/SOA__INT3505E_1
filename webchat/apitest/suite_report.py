@@ -515,7 +515,7 @@ def _build_steps(mode: str, py: str, gw_port: str, web_port: str) -> list[StepSp
         )
         return [
             StepSpec(
-                name="Portman Chained E2E (16 steps)",
+                name="Portman Chained E2E (33 steps)",
                 suite="webchat.portman.postman_collection.json [Integration Tests]",
                 cmd=(
                     "npx --yes newman run webchat/apitest/generated/webchat.portman.postman_collection.json "
@@ -524,7 +524,7 @@ def _build_steps(mode: str, py: str, gw_port: str, web_port: str) -> list[StepSp
                 ),
             ),
             StepSpec(
-                name="Portman Variation Tests (38 cases)",
+                name="Portman Variation Tests (52 cases)",
                 suite="webchat.portman.postman_collection.json [Variation Tests]",
                 cmd=(
                     "npx --yes newman run webchat/apitest/generated/webchat.portman.postman_collection.json "

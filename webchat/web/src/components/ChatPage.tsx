@@ -61,82 +61,34 @@ function ErrorNotice({ message, retry }: { message: string; retry?: () => void }
   return <div className="notice error-notice" role="alert"><Icon name="alert" size={20} /><div><span>{message}</span>{retry && <button className="text-button" onClick={retry}>Thử lại</button>}</div></div>;
 }
 
-function ProfileDialog({
+export function ProfileDialog({
   user,
   profile,
-  onSaveDisplayName,
   onClose,
   onLogout,
 }: {
   user: PublicUser;
   profile: PublicUserV2 | null;
-  onSaveDisplayName: (displayName: string) => Promise<PublicUserV2>;
   onClose: () => void;
   onLogout: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const currentDisplayName = profile?.display_name || user.username;
-  const [draftName, setDraftName] = useState(currentDisplayName);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [savedNotice, setSavedNotice] = useState('');
 
   useEffect(() => { ref.current?.showModal(); }, []);
-  useEffect(() => { setDraftName(currentDisplayName); }, [currentDisplayName]);
-
-  async function saveName(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    const cleaned = draftName.trim();
-    if (!cleaned || [...cleaned].length > 64) {
-      setSaveError('Tên hiển thị cần có 1–64 ký tự.');
-      setSavedNotice('');
-      return;
-    }
-    setSaving(true);
-    setSaveError('');
-    setSavedNotice('');
-    try {
-      await onSaveDisplayName(cleaned);
-      setSavedNotice('Đã cập nhật tên hiển thị.');
-    } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : 'Không thể cập nhật tên hiển thị.');
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return <dialog ref={ref} className="profile-dialog" aria-labelledby="profile-heading" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <button className="icon-button dialog-close" aria-label="Đóng thông tin tài khoản" onClick={onClose}><Icon name="close" /></button>
     <Avatar name={currentDisplayName} large />
     <h2 id="profile-heading">{currentDisplayName}</h2>
     <p className="profile-username">@{user.username}</p>
-    <form className="profile-edit-form" onSubmit={saveName}>
-      <label className="profile-edit-label" htmlFor="profile-display-name">Tên hiển thị</label>
-      <div className="profile-edit-row">
-        <input
-          id="profile-display-name"
-          name="display_name"
-          maxLength={64}
-          value={draftName}
-          onChange={event => { setDraftName(event.target.value); setSaveError(''); setSavedNotice(''); }}
-          disabled={saving}
-          placeholder="Nhập tên hiển thị"
-        />
-        <button className="primary-button profile-save-button" type="submit" disabled={saving || draftName.trim() === currentDisplayName}>
-          {saving ? 'Đang lưu…' : 'Lưu'}
-        </button>
-      </div>
-      {saveError && <p className="field-error profile-feedback" role="alert">{saveError}</p>}
-      {savedNotice && <p className="profile-saved" role="status">{savedNotice}</p>}
-    </form>
     <div className="profile-detail"><Icon name="user" /><span>User ID (định danh duy nhất)<strong className="profile-userid">{user.id}</strong></span></div>
     <button className="secondary-button logout-profile" onClick={onLogout}><Icon name="logout" size={19} />Đăng xuất</button>
   </dialog>;
 }
 
 function ChatWorkspace() {
-  const { user, profile, accessToken, setProfile, updateDisplayName, logout } = useAuth();
+  const { user, profile, accessToken, setProfile, logout } = useAuth();
   const runtime = useChatRuntime();
   const { ensureConversations } = runtime;
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -425,7 +377,7 @@ function ChatWorkspace() {
         />
       </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} onConversationUpdated={registerConversation} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
     </section>
-    {profileOpen && <ProfileDialog user={user} profile={profile} onSaveDisplayName={updateDisplayName} onClose={() => setProfileOpen(false)} onLogout={logout} />}
+    {profileOpen && <ProfileDialog user={user} profile={profile} onClose={() => setProfileOpen(false)} onLogout={logout} />}
     {createGroupOpen && accessToken && (
       <CreateGroupDialog
         accessToken={accessToken}

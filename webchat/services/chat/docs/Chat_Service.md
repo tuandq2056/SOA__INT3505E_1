@@ -81,9 +81,13 @@ sequenceDiagram
 | DB từ chối commit | `CHAT_UNAVAILABLE`, `retryable=true`. Không có ACK hoặc sự kiện tạo tin cho giao dịch rollback. |
 | Dùng lại khóa với nội dung khác | `CLIENT_MESSAGE_ID_CONFLICT`, `retryable=false` |
 
+Với `message.send` loại `text`, nội dung phải dài 1–4000 ký tự và có ít nhất một ký tự khác khoảng trắng. Chat trả `INVALID_FRAME` trước khi lưu nếu tin chỉ có dấu cách, tab hoặc xuống dòng. Tin hợp lệ giữ nguyên khoảng trắng và xuống dòng.
+
 ## Luồng dữ liệu tệp và audio
 
 Client gọi `POST /api/v1/conversations/{conversation_id}/attachments` bằng Bearer JWT, multipart gồm `kind` và một `file`. Chat hỏi `can_send`, kiểm tra kích thước, nhận diện file bằng libmagic hoặc phân tích audio bằng ffprobe. Giới hạn là 25 MiB cho file, 10 MiB và 300 giây cho audio. Adapter ghi khóa object vào PostgreSQL trước khi chuyển bytes tới MinIO. Cửa sổ pending 24 giờ bắt đầu sau khi upload thành công. [ffprobe](https://ffmpeg.org/ffprobe.html)
+
+Với `kind=file`, Chat nhận diện MIME từ 8 KiB đầu của tệp. Tên tệp và `Content-Type` do client gửi không quyết định loại tệp. Chat nhận văn bản thuần, PDF và các định dạng ảnh, video, âm thanh liệt kê trong [OpenAPI](../../../contracts/openapi.yaml#L1004). Chat coi tệp chỉ chứa một ký tự ASCII in được là văn bản thuần. Nếu MIME nằm ngoài danh sách, Chat trả HTTP 415 `UNSUPPORTED_MEDIA_TYPE` trước khi ghi PostgreSQL hoặc MinIO.
 
 Client gửi `content={"type":"file","attachment_id":"<uuid>"}` hoặc tương tự với audio. Chat kiểm tra người tải, phòng, tình trạng sử dụng, hạn pending và loại. Tra idempotency đi trước kiểm tra tệp đã dùng, nên replay hợp lệ vẫn lấy được ACK. Tin đã lưu chứa `content.attachment`, gồm cả `duration_ms` với audio.
 

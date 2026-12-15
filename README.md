@@ -1,167 +1,507 @@
-# WebChat – Hệ thống nhắn tin trên trình duyệt
+# WebChat – Hệ thống nhắn tin trên trình duyệt (MVP)
 
-WebChat cho phép chat riêng, chat nhóm, gửi tệp và bản ghi âm, tìm kiếm lịch sử, đọc tin mới thành
-tiếng và tóm tắt tin chưa đọc. Hệ thống gồm ba dịch vụ **Identity**, **Social** và **Chat** (FastAPI),
-một web frontend (React/TypeScript), và Nginx làm cổng vào. Frontend tích hợp qua REST và WebSocket.
+WebChat là hệ thống nhắn tin thời gian thực trên trình duyệt theo kiến trúc **Service-Oriented Architecture (SOA)** kết hợp **Hexagonal Architecture (Ports & Adapters)**, gồm 3 dịch vụ độc lập (**Identity**, **Social**, **Chat** trên FastAPI), **Nginx API Gateway**, **Web Frontend** (React/TypeScript/Vite), cùng hạ tầng lưu trữ tách biệt (3 database PostgreSQL riêng, Redis 7, MinIO S3, Ollama LLM + Whisper).
 
-## Trạng thái hiện tại
+---
 
-| Hạng mục | Trạng thái |
-|---|---|
-| Contract REST `webchat/contracts/openapi.yaml` (OpenAPI 3.1.1, **31 operations**, có `v1 -> v2`) | Đã hoàn thiện, lint bằng Spectral & `check_shared.py` |
-| Contract WebSocket `webchat/contracts/asyncapi.yaml` (AsyncAPI 3.0.0, 10 sự kiện) | Đã hoàn thiện, bundle sạch |
-| Tài liệu thiết kế, báo cáo chất lượng & vòng đời API | Trong `docs/` (xem [Identity & Infra Quality Report](docs/report/Identity_Infra_Quality_Report.md)) |
-| Infra & Gateway (`webchat/docker-compose.yml`, `webchat/gateway`) | Đã triển khai: Nginx `:8080`, PostgreSQL riêng 3 DB, Redis 7, MinIO |
-| Identity Service (`webchat/services/identity`) | Đã hoàn thiện: Auth JWT + Refresh Rotation, Google OAuth PKCE, Outbox, `/v2/users/me`, `/healthz/ready`, `/metrics` (42/42 tests, 88% coverage) |
-| Social Service (`webchat/services/social`) | Đã triển khai: kết bạn, direct/group chat, internal permissions API |
-| Chat Service (`webchat/services/chat`) | Lịch sử và tìm kiếm tin nhắn, attachments MinIO, mốc đọc, WebSocket `/ws/v1/chat` và tóm tắt tin chưa đọc bằng Ollama |
-| Web Frontend (`webchat/web`) | React/TypeScript/Vite + Dockerfile: 103/103 unit tests (Vitest) + Playwright E2E |
+## 1. Trạng thái MVP & Kiến trúc tổng quan
 
-## Cấu trúc thư mục
+| Thành phần | Vị trí | Trạng thái & Phạm vi đã triển khai |
+|---|---|---|
+| **API Gateway** | [`webchat/gateway/nginx.conf`](webchat/gateway/nginx.conf) | Cổng vào duy nhất `:8080`, chặn `/internal/*` (JSON `404`), chuẩn hóa `X-Request-ID` UUIDv4, rate limit `/api/v1/auth` (`100r/s`), CORS, security headers, timeout `620s` cho route AI summary, keepalive `32`. |
+| **Contract REST** | [`webchat/contracts/openapi.yaml`](webchat/contracts/openapi.yaml) | **OpenAPI 3.1.1** (`1.0.0`), **35 operations** (Identity 11, Social 11, Chat 11, Internal 2), toàn bộ object schema bật `additionalProperties: false`, hỗ trợ vòng đời `v1 -> v2` (RFC 8594). |
+| **Contract WebSocket** | [`webchat/contracts/asyncapi.yaml`](webchat/contracts/asyncapi.yaml) | **AsyncAPI 3.0.0**, **7 operations / 11 messages** trên `/ws/v1/chat`, dùng chung `Message` và `ErrorCode` từ `openapi.yaml`. Bản bundle: [`asyncapi.bundled.yaml`](webchat/contracts/asyncapi.bundled.yaml). |
+| **Identity Service** | [`webchat/services/identity`](webchat/services/identity) | Hexagonal (Domain thuần Python đạt `check_domain_rules.py`), Alembic migrations, JWT HS256 (`aud=webchat` & `aud=identity-internal`), Refresh Token Rotation + Family Reuse Detection, Redis Revocation + Login Rate Limiter, Transactional Outbox (`identity_outbox` -> Redis Pub/Sub), `GET/PATCH /api/v2/users/me` (`display_name`), Google OAuth PKCE (tùy chọn), `/healthz`, `/healthz/ready`, `/metrics`. |
+| **Social Service** | [`webchat/services/social`](webchat/services/social) | Kết bạn hai chiều (idempotent invite, `409 INCOMING_REQUEST_EXISTS` kèm `related_id`, `PATCH` quyết định trạng thái, `DELETE` idempotent), chat riêng duy nhất theo cặp (`PUT`, chuẩn hóa `user_low < user_high`), chat nhóm nguyên tử + thêm thành viên (`Idempotency-Key` 24h), cursor pagination, Internal Permissions API. |
+| **Chat Service** | [`webchat/services/chat`](webchat/services/chat) | WebSocket `/ws/v1/chat` (xác thực frame đầu ≤ 5s, commit DB + `conversation_counter` + `outbox` trong 1 transaction trước ACK, idempotency theo `client_message_id`), lịch sử/tìm kiếm NFC tiếng Việt phân trang theo `seq`, upload/download MinIO (file ≤ 25 MiB, audio ≤ 10 MiB / 300s qua `libmagic` & `ffprobe`), read-state & peer read receipt (`read_state.updated`), tóm tắt tin chưa đọc & theo khoảng thời gian (Ollama `qwen3:4b-instruct` + Whisper `base` chép lời tin thoại), TTS (`POST /api/v1/tts` Azure Speech). |
+| **Web Frontend** | [`webchat/web`](webchat/web) | React + TypeScript + Vite (Nginx `:5173`), kết nối live REST & WebSocket, reconnect + backfill + pending replay (Issue #24), thu âm thoại (`MediaRecorder`), tự đọc tin mới (`Web Speech API` `vi-VN`), tóm tắt AI & đánh dấu chưa đọc. **145/145** Vitest unit tests pass. |
+| **Tài liệu & Kiểm thử** | [`docs/`](docs/), [`webchat/apitest/`](webchat/apitest/) | Báo cáo tiến độ/chất lượng, Newman/Postman, Portman, Schemathesis, OWASP probe, Chaos Redis, k6, Locust & Playwright E2E. |
+
+---
+
+## 2. Cấu trúc thư mục
 
 ```text
 .
-├── Makefile                        # Lệnh chuẩn để khởi chạy, seed, kiểm thử & benchmark
-├── README.md
+├── Makefile                            # Lệnh chuẩn khởi chạy, seed, kiểm thử & đo tải
+├── README.md                           # Tài liệu tổng hợp: API contract, ví dụ & hướng dẫn chạy lại
 ├── docs/
-│   ├── report/                     # Báo cáo tiến độ & Identity/Infra Quality Report
-│   ├── diagrams/                   # Sơ đồ kiến trúc, ERD, Hexagonal
-│   ├── demo/                       # Kịch bản demo, Swagger UI cho Prism, ảnh chụp
-│   └── slides/                     # Slide thuyết trình
+│   ├── frontend-contract-coverage.md   # Đối chiếu chi tiết frontend với OpenAPI/AsyncAPI
+│   ├── report/                         # Báo cáo thiết kế tuần 12, chất lượng Identity & Báo cáo MVP
+│   ├── demo/                           # Kịch bản demo fallback (Prism + Swagger UI + ảnh chụp)
+│   └── slides/                         # Slide thuyết trình
 └── webchat/
-    ├── contracts/                  # openapi.yaml (31 ops), asyncapi.yaml, check_shared.py
-    ├── gateway/                    # Nginx API Gateway (rate limit, security headers, keepalive)
+    ├── .env.example                    # Biến môi trường mẫu cho Docker Compose stack
+    ├── docker-compose.yml              # 11 services: 3 Postgres, Redis, MinIO, Ollama, 3 backend, Gateway, Web
+    ├── contracts/                      # openapi.yaml (35 ops), asyncapi.yaml (11 msgs), check_shared.py
+    ├── gateway/                        # Nginx API Gateway (rate limit, security headers, X-Request-ID)
+    ├── scripts/                        # check_domain_rules.py (kiểm tra thuần khiết Hexagonal ADR 0001)
     ├── services/
-    │   ├── identity/               # Identity Service (Hexagonal, FastAPI, Alembic, pytest + Schemathesis)
-    │   ├── chat/                   # Chat Service (REST + WebSocket + MinIO)
-    │   └── social/                 # Social Service (Friends, Conversations, Internal Permissions)
-    ├── apitest/                    # Newman, Schemathesis, k6, OWASP probe, Chaos & Perf scripts
-    ├── web/                        # Web Frontend (React + TypeScript + Vite)
-    └── docker-compose.yml
+    │   ├── identity/                   # FastAPI + SQLAlchemy + Alembic + Redis + pytest/Schemathesis
+    │   ├── social/                     # FastAPI + asyncpg + compose.test.yaml
+    │   └── chat/                       # FastAPI + asyncpg + MinIO + Alembic + Whisper/Ollama + Azure TTS
+    ├── apitest/                        # Newman, Portman, Schemathesis, k6, Locust, OWASP probe, Redis Chaos
+    └── web/                            # React + TypeScript + Vite + Vitest + Playwright E2E
 ```
 
-## Cài đặt, Khởi chạy & Kiểm thử (Live Docker Stack)
+---
+
+## 3. API Contract chi tiết
+
+### 3.1 Quy ước chung, Versioning, Phân trang & Bảo mật
+
+- **Base URL qua Gateway:** `http://127.0.0.1:8080`
+  - Public REST: `/api/v1/...` và `/api/v2/...`
+  - WebSocket: `ws://127.0.0.1:8080/ws/v1/chat`
+  - Internal REST (chặn bởi Gateway trả `404` nếu gọi từ ngoài): `/internal/v1/...`
+- **Định dạng dữ liệu:** JSON UTF-8, khóa `snake_case`, ID dạng UUID, thời gian theo chuẩn RFC 3339 UTC (hậu tố `Z`).
+- **Xác thực (`bearerAuth` / `serviceAuth`):**
+  - User JWT (HS256): `iss=webchat-identity`, `aud=webchat`, `sub=<user_uuid>`, `username`, `jti`, `iat`, `exp` (TTL `3600s`). Gửi qua header `Authorization: Bearer <access_token>`.
+  - Service JWT (HS256): `aud=identity-internal` (Social -> Identity) hoặc `aud=social-internal` (Chat -> Social).
+  - WebSocket: gửi token qua frame đầu `session.authenticate` trong vòng **5 giây** (không đặt token trên URL).
+- **Quản lý vòng đời API (`v1 -> v2`):**
+  - `GET /api/v1/users/me` giữ nguyên schema `PublicUser { id, username }` (`deprecated: true` trong OpenAPI) và trả header chuẩn **RFC 8594**:
+    - `Deprecation: true`
+    - `Sunset: Wed, 01 Jul 2026 00:00:00 GMT`
+    - `Link: </api/v2/users/me>; rel="successor-version"`
+  - `GET /api/v2/users/me` và `PATCH /api/v2/users/me` trả `PublicUserV2 { id, username, display_name, auth_provider, created_at }`.
+- **Phân trang & Lọc:**
+  - **Social (Cursor Pagination):** `limit` (mặc định `30`, `1..100`), `cursor` (mã hóa Base64 URL-safe), trả `next_cursor` (`null` khi hết trang). `GET /api/v1/friend-requests` hỗ trợ lọc `direction=incoming|outgoing` và `status=pending|accepted|declined|cancelled`.
+  - **Chat (Seq Keyset Pagination):** `limit` (`1..100`), `before_seq` (lướt lịch sử cũ, trả `seq` giảm dần) hoặc `after_seq` + `through_seq` (bù tin khi reconnect, trả `seq` tăng dần), kèm `has_more`.
+- **Cấu trúc lỗi chuẩn (`ErrorResponse`):** mọi lỗi HTTP (kể cả từ Nginx Gateway như `404`, `413`, `429`, `502`, `504`) đều trả:
+  ```json
+  {
+    "request_id": "55000000-0000-4000-8000-000000000011",
+    "error": {
+      "code": "USERNAME_TAKEN",
+      "message": "Username đã được sử dụng.",
+      "fields": [{ "field": "username", "reason": "string_too_short" }],
+      "related_id": "f1000000-0000-4000-8000-000000000001"
+    }
+  }
+  ```
+  (`fields` và `related_id` là tùy chọn; client rẽ nhánh theo `error.code`).
+
+---
+
+### 3.2 Danh mục toàn bộ 35 REST Operations (`openapi.yaml`)
+
+#### A. Identity Service (11 operations)
+
+| Method & Path | `operationId` | Auth | Tham số / Body | Mã phản hồi |
+|---|---|---|---|---|
+| `POST /api/v1/auth/register` | `register` | Public | Body: `Credentials` (`username`, `password`, optional `display_name`) | `201 PublicUser`, `409`, `422` |
+| `POST /api/v1/auth/login` | `login` | Public | Body: `LoginRequest` (`username`, `password`) | `200 TokenResponse`, `401`, `422`, `429` |
+| `POST /api/v1/auth/refresh` | `refreshToken` | Public | Body: `RefreshRequest` (`refresh_token`) | `200 TokenResponse`, `401`, `422` |
+| `POST /api/v1/auth/logout` | `logout` | Public (optional Bearer) | Body: `RefreshRequest` | `204`, `422` |
+| `POST /api/v1/auth/revoke` | `revokeTokens` | `bearerAuth` | Body: `RevokeRequest` (`refresh_token?`, `revoke_all?`) | `200 RevokeResponse`, `401`, `422` |
+| `GET /api/v1/users/me` *(Deprecated)* | `getMe` | `bearerAuth` | — | `200 PublicUser`, `401` |
+| `GET /api/v2/users/me` | `getMeV2` | `bearerAuth` | — | `200 PublicUserV2`, `401` |
+| `PATCH /api/v2/users/me` | `updateMeV2` | `bearerAuth` | Body: `UpdateProfileV2Request` (`display_name`) | `200 PublicUserV2`, `401`, `422` |
+| `GET /api/v1/users/by-username/{username}` | `getUserByUsername` | `bearerAuth` | Path: `username` (`3..32`) | `200 PublicUser`, `401`, `404`, `422` |
+| `GET /api/v1/auth/google/start` | `googleStart` | Public | — | `302` (`Location`, `Set-Cookie`), `501` |
+| `POST /api/v1/auth/google/exchange` | `googleExchange` | Public | Body: `GoogleExchange` + cookie `wc_google_flow` | `200 TokenResponse`, `400`, `401`, `422`, `501`, `503` |
+
+#### B. Social Service (11 operations)
+
+| Method & Path | `operationId` | Auth | Tham số / Body | Mã phản hồi |
+|---|---|---|---|---|
+| `GET /api/v1/friend-requests` | `listFriendRequests` | `bearerAuth` | Query: `direction`, `status`, `limit`, `cursor` | `200 FriendRequestPage`, `401`, `422` |
+| `POST /api/v1/friend-requests` | `createFriendRequest` | `bearerAuth` | Body: `FriendRequestCreate` (`recipient_id`) | `201`/`200 FriendRequest`, `401`, `404`, `409`, `422`, `503` |
+| `PATCH /api/v1/friend-requests/{request_id}` | `decideFriendRequest` | `bearerAuth` | Path: `request_id`; Body: `FriendRequestDecision` (`accepted\|declined\|cancelled`) | `200 FriendRequest`, `401`, `403`, `404`, `409`, `422` |
+| `GET /api/v1/friends` | `listFriends` | `bearerAuth` | Query: `limit`, `cursor` | `200 UserPage`, `401`, `422` |
+| `DELETE /api/v1/friends/{friend_id}` | `deleteFriend` | `bearerAuth` | Path: `friend_id` | `204`, `401`, `422` |
+| `PUT /api/v1/conversations/direct/{friend_id}` | `putDirectConversation` | `bearerAuth` | Path: `friend_id` | `201`/`200 DirectConversation`, `401`, `403`, `422` |
+| `POST /api/v1/conversations/groups` | `createGroupConversation` | `bearerAuth` | Header: `Idempotency-Key` (UUID); Body: `GroupCreate` | `201`/`200 GroupConversation`, `401`, `403`, `409`, `422` |
+| `GET /api/v1/conversations` | `listConversations` | `bearerAuth` | Query: `limit`, `cursor` | `200 ConversationPage`, `401`, `422` |
+| `GET /api/v1/conversations/{conversation_id}` | `getConversation` | `bearerAuth` | Path: `conversation_id` | `200 Conversation`, `401`, `404`, `422` |
+| `GET /api/v1/conversations/{conversation_id}/members` | `listConversationMembers` | `bearerAuth` | Path: `conversation_id`; Query: `limit`, `cursor` | `200 UserPage`, `401`, `404`, `422` |
+| `POST /api/v1/conversations/{conversation_id}/members` | `addGroupMembers` | `bearerAuth` | Path: `conversation_id`; Body: `GroupMembersAdd` | `200 GroupConversation`, `401`, `403`, `404`, `422` |
+
+#### C. Chat Service (11 operations)
+
+| Method & Path | `operationId` | Auth | Tham số / Body | Mã phản hồi |
+|---|---|---|---|---|
+| `POST /api/v1/conversations/{conversation_id}/attachments` | `uploadAttachment` | `bearerAuth` | Path: `conversation_id`; Multipart: `kind` (`audio\|file`), `file` | `201 Attachment`, `401`, `403`, `404`, `413`, `415`, `422`, `500`, `503` |
+| `GET /api/v1/conversations/{conversation_id}/attachments/{attachment_id}/content` | `downloadAttachment` | `bearerAuth` | Path: `conversation_id`, `attachment_id` | `200` binary, `401`, `404`, `422`, `500`, `503` |
+| `GET /api/v1/conversations/{conversation_id}/messages` | `listMessages` | `bearerAuth` | Path: `conversation_id`; Query: `limit`, `before_seq`, `after_seq`, `through_seq` | `200 MessagePage`, `401`, `404`, `422`, `503` |
+| `GET /api/v1/conversations/{conversation_id}/messages/search` | `searchMessages` | `bearerAuth` | Path: `conversation_id`; Query: `q` (`1..200`), `limit`, `before_seq` | `200 MessagePage`, `401`, `404`, `422`, `503` |
+| `POST /api/v1/conversations/{conversation_id}/read-state/open` | `openConversationReadState` | `bearerAuth` | Path: `conversation_id`; Body: `ConversationVisit` (`visit_id`) | `200 OpenReadState`, `401`, `404`, `422`, `503` |
+| `GET /api/v1/conversations/{conversation_id}/read-state` | `getReadState` | `bearerAuth` | Path: `conversation_id` | `200 ReadState`, `401`, `404`, `422`, `503` |
+| `PUT /api/v1/conversations/{conversation_id}/read-state` | `putReadState` | `bearerAuth` | Path: `conversation_id`; Body: `ReadStateUpdate` (`through_seq`) | `200 ReadState`, `401`, `404`, `422`, `503` |
+| `GET /api/v1/conversations/{conversation_id}/read-state/receipt` | `getPeerReadReceipt` | `bearerAuth` | Path: `conversation_id` | `200 { peer_last_read_seq }`, `401`, `404`, `422`, `503` |
+| `POST /api/v1/conversations/{conversation_id}/unread-summary` | `createUnreadSummary` | `bearerAuth` | Path: `conversation_id`; Body: `ConversationVisit` (`visit_id`) | `200 UnreadSummary`, `401`, `404`, `422`, `503` |
+| `POST /api/v1/conversations/{conversation_id}/summary` | `createConversationSummary` | `bearerAuth` | Path: `conversation_id`; Body: `SummaryRange` (`start_at`, `end_before`, `limit`) | `200 MessageSummary`, `401`, `404`, `422`, `503` |
+| `POST /api/v1/tts` | `synthesizeSpeech` | `bearerAuth` | Body: `{ text, voice? }` | `200 audio/mpeg`, `401`, `422`, `503` |
+
+#### D. Internal Service-to-Service API (2 operations — bị Gateway chặn từ bên ngoài)
+
+| Method & Path | `operationId` | Auth | Mô tả | Mã phản hồi |
+|---|---|---|---|---|
+| `GET /internal/v1/users/{user_id}` | `internalGetUser` | `serviceAuth` (`aud=identity-internal`) | Social xác minh user khi tạo lời mời kết bạn | `200 PublicUser`, `401`, `403`, `404`, `422` |
+| `GET /internal/v1/conversations/{conversation_id}/members/{user_id}/permissions` | `internalGetPermissions` | `serviceAuth` (`aud=social-internal`) | Chat kiểm tra `{ can_read, can_send }` | `200 Permissions`, `401`, `403`, `404`, `422` |
+
+---
+
+### 3.3 WebSocket Contract (`asyncapi.yaml` — `/ws/v1/chat`)
+
+Mọi frame là JSON UTF-8 ≤ 32 KiB (khung nhị phân đóng bằng mã `1003`, quá cỡ đóng bằng `1009`, quá 5s chưa auth đóng `4408`, token sai/hết hạn đóng `4401`).
+
+| Message `type` | Chiều | Trường chính ngoài `type` | Ý nghĩa |
+|---|---|---|---|
+| `session.authenticate` | Web -> Chat | `request_id`, `access_token` | Xác thực socket bằng JWT (frame đầu tiên) |
+| `session.ready` | Chat -> Web | `request_id`, `session_id`, `user_id`, `expires_at` | Phiên sẵn sàng |
+| `conversation.subscribe` | Web -> Chat | `request_id`, `conversation_id` | Tham gia phòng (Chat hỏi Social `can_read`) |
+| `conversation.subscribed` | Chat -> Web | `request_id`, `conversation_id`, `latest_seq` | Đã vào phòng, kèm `latest_seq` làm mốc backfill |
+| `conversation.unsubscribe` | Web -> Chat | `request_id`, `conversation_id` | Rời phòng |
+| `conversation.unsubscribed` | Chat -> Web | `request_id`, `conversation_id` | Xác nhận rời phòng |
+| `message.send` | Web -> Chat | `request_id`, `conversation_id`, `client_message_id`, `content` | Gửi text hoặc `{ type: "audio"\|"file", attachment_id }` |
+| `message.ack` | Chat -> Web | `request_id`, `message`, `replayed` | Trả **sau khi PostgreSQL commit**; retry trả `replayed: true` |
+| `message.created` | Chat -> Web | `message` | Worker outbox phát tin mới tới mọi socket đang subscribe phòng |
+| `read_state.updated` | Chat -> Web | `conversation_id`, `reader_id`, `last_read_seq` | Thông báo realtime mốc đọc peer phục vụ `Đã đọc` |
+| `error` | Chat -> Web | `request_id` (hoặc `null`), `code`, `message`, `retryable` | Lỗi giao thức/nghiệp vụ (`ErrorCode` dùng chung OpenAPI) |
+
+---
+
+### 3.4 Ví dụ Request / Response cho luồng nghiệp vụ trọng tâm
+
+#### Bước 1: Đăng ký, Đăng nhập & Cập nhật hồ sơ (`v1` & `v2`)
 
 ```bash
-# 1. Khởi chạy toàn bộ hạ tầng (3 PostgreSQL DB, MinIO, Redis, Identity, Social, Chat, Gateway :8080, Web :5173)
-make up-all
-
-# 2. Kiểm tra trạng thái container & nạp dữ liệu mẫu (long, lam, nghia, tuan + test1..test10)
-make ps
-make seed
-
-# 3. Kiểm tra kiến trúc, contract chung & build frontend
-make test
-
-# 4. Chạy bộ kiểm thử toàn diện cho Gateway + Identity + Redis Outbox
-#    (Unit/Race/OWASP + Schemathesis fuzz + Live OWASP probe + Grafana k6 + Redis Chaos + AB Perf)
-make test-identity-hardcore
-
-# 5. Chạy E2E tích hợp toàn hệ thống (Newman + WebSocket + Playwright live)
-make test-e2e
+# Đăng ký tài khoản
+curl -s -X POST http://127.0.0.1:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"long","password":"example123","display_name":"Lê Thành Long"}'
+```
+Response `201 Created`:
+```json
+{
+  "id": "a1000000-0000-4000-8000-000000000001",
+  "username": "long",
+  "display_name": "Lê Thành Long"
+}
 ```
 
-Mở giao diện web tại `http://127.0.0.1:5173` (đăng nhập nhanh `long` / `example123`) hoặc gọi trực tiếp API qua Gateway `http://127.0.0.1:8080`. Nếu cổng `8080` bị trùng, truyền thêm `GATEWAY_PORT=18080`.
+```bash
+# Đăng nhập
+curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"long","password":"example123"}'
+```
+Response `200 OK`:
+```json
+{
+  "access_token": "<jwt_access_token>",
+  "refresh_token": "<opaque_refresh_token>",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "user": {
+    "id": "a1000000-0000-4000-8000-000000000001",
+    "username": "long",
+    "display_name": "Lê Thành Long"
+  }
+}
+```
 
-### Triển khai chức năng tóm tắt bằng Ollama
+```bash
+# Kiểm tra v2 profile (hỗ trợ cả PATCH /api/v2/users/me)
+curl -s http://127.0.0.1:8080/api/v2/users/me \
+  -H "Authorization: Bearer <TOKEN>"
+```
+Response `200 OK`:
+```json
+{
+  "id": "a1000000-0000-4000-8000-000000000001",
+  "username": "long",
+  "display_name": "Lê Thành Long",
+  "auth_provider": "local",
+  "created_at": "2026-11-20T10:00:00Z"
+}
+```
 
-Trên máy chủ có Docker Compose, chạy `docker compose -f webchat/docker-compose.yml up -d --build` từ thư mục gốc.
-Service `ollama` tự tải model `qwen3:4b-instruct` trong lần đầu và lưu vào volume `ollama_models` để dùng lại sau khi khởi động.
-Máy chủ cần kết nối mạng để tải image và model (riêng trọng số khoảng 2,5 GB). Chat gọi Ollama qua mạng nội bộ tại
-`http://ollama:11434`. Chạy `docker compose -f webchat/docker-compose.yml ps ollama` để kiểm tra trạng thái `healthy`.
-Để đổi model, đặt `OLLAMA_MODEL` trong `webchat/.env` rồi chạy lại lệnh Compose. Cấu hình mặc định dùng bốn luồng CPU.
-Biến `OLLAMA_NUM_THREADS` cho phép điều chỉnh theo máy chủ. Tóm tắt nhiều tin nhắn trên CPU có thể mất vài phút. [Model trên Ollama](https://ollama.com/library/qwen3:4b-instruct)
+#### Bước 2: Tìm bạn, Gửi lời mời, Chấp nhận & Mở chat riêng / Tạo nhóm
 
-Khi tóm tắt lần đầu một tin thoại, Chat tải Whisper `base` đa ngôn ngữ từ Hugging Face nếu máy chủ chưa có model. Chat chép lời trên CPU, lưu bản chép trong PostgreSQL và gửi nội dung đó cùng tin văn bản cho Ollama. Volume `whisper_models` giữ model qua các lần khởi động. Bản ghi im lặng được bỏ qua.
+```bash
+# Tìm theo username (không phân biệt hoa/thường)
+curl -s http://127.0.0.1:8080/api/v1/users/by-username/Lam -H "Authorization: Bearer <LONG_TOKEN>"
 
-Khi bạn chọn hội thoại, Chat lưu mốc đọc cũ và số thứ tự tin mới nhất rồi đánh dấu đã đọc. Nút **Tóm tắt tin chưa đọc** lấy tối đa 100 tin văn bản hoặc tin thoại mới nhất của người khác mà bạn chưa đọc khi mở hội thoại.
+# Gửi lời mời kết bạn
+curl -s -X POST http://127.0.0.1:8080/api/v1/friend-requests \
+  -H "Authorization: Bearer <LONG_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"recipient_id":"a1000000-0000-4000-8000-000000000002"}'
+```
+Nếu Lâm đã mời Long trước đó, server trả `409 Conflict` kèm `related_id`:
+```json
+{
+  "request_id": "55000000-0000-4000-8000-000000000012",
+  "error": {
+    "code": "INCOMING_REQUEST_EXISTS",
+    "message": "Người này đã gửi lời mời cho bạn.",
+    "related_id": "f1000000-0000-4000-8000-000000000001"
+  }
+}
+```
 
-**Tóm tắt theo thời gian** cho phép chọn ngày giờ trên thiết bị và tổng số tin văn bản và tin thoại từ 1 đến 100. Phạm vi bao gồm cả phút kết thúc và tin của mọi người, kể cả tin đã đọc. Ví dụ, nếu có 150 tin và bạn chọn 20, Chat lấy 20 tin mới nhất trong khoảng, sắp theo thời gian từ cũ đến mới và cho biết có 130 tin cũ hơn.
+```bash
+# Lâm chấp nhận lời mời
+curl -s -X PATCH http://127.0.0.1:8080/api/v1/friend-requests/f1000000-0000-4000-8000-000000000001 \
+  -H "Authorization: Bearer <LAM_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"accepted"}'
 
-### Chế độ frontend dev HMR / mock (tuỳ chọn)
+# Mở hội thoại riêng (idempotent: 201 lần đầu, 200 lần sau)
+curl -s -X PUT http://127.0.0.1:8080/api/v1/conversations/direct/a1000000-0000-4000-8000-000000000002 \
+  -H "Authorization: Bearer <LONG_TOKEN>"
 
-Từ thư mục gốc repo, cài dependencies và tạo cấu hình frontend:
+# Tạo nhóm (bắt buộc Idempotency-Key UUID)
+curl -s -X POST http://127.0.0.1:8080/api/v1/conversations/groups \
+  -H "Authorization: Bearer <LONG_TOKEN>" \
+  -H "Idempotency-Key: 99000000-0000-4000-8000-000000000001" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Nhóm 9 SOA","member_ids":["a1000000-0000-4000-8000-000000000002","a1000000-0000-4000-8000-000000000003"]}'
+```
+
+#### Bước 3: Gửi tin thời gian thực qua WebSocket (`ws://127.0.0.1:8080/ws/v1/chat`)
+
+1. **Client -> Server (`session.authenticate`)**:
+```json
+{
+  "type": "session.authenticate",
+  "request_id": "10000000-0000-4000-8000-000000000001",
+  "access_token": "<LONG_TOKEN>"
+}
+```
+2. **Client -> Server (`conversation.subscribe`)**:
+```json
+{
+  "type": "conversation.subscribe",
+  "request_id": "10000000-0000-4000-8000-000000000002",
+  "conversation_id": "c1000000-0000-4000-8000-000000000001"
+}
+```
+3. **Client -> Server (`message.send`)**:
+```json
+{
+  "type": "message.send",
+  "request_id": "10000000-0000-4000-8000-000000000003",
+  "conversation_id": "c1000000-0000-4000-8000-000000000001",
+  "client_message_id": "20000000-0000-4000-8000-000000000001",
+  "content": { "type": "text", "text": "Chào Lâm!" }
+}
+```
+4. **Server -> Client (`message.ack` sau khi commit DB)**:
+```json
+{
+  "type": "message.ack",
+  "request_id": "10000000-0000-4000-8000-000000000003",
+  "replayed": false,
+  "message": {
+    "id": "30000000-0000-4000-8000-000000000001",
+    "conversation_id": "c1000000-0000-4000-8000-000000000001",
+    "seq": 1,
+    "sender": { "id": "a1000000-0000-4000-8000-000000000001", "username": "long" },
+    "client_message_id": "20000000-0000-4000-8000-000000000001",
+    "created_at": "2026-12-08T10:00:00Z",
+    "content": { "type": "text", "text": "Chào Lâm!" }
+  }
+}
+```
+
+#### Bước 4: Tệp đính kèm, Lịch sử, Tìm kiếm, Mốc đọc & Tóm tắt AI
+
+```bash
+# Upload tệp đính kèm (tối đa 25 MiB file / 10 MiB audio)
+curl -s -X POST http://127.0.0.1:8080/api/v1/conversations/<CID>/attachments \
+  -H "Authorization: Bearer <LONG_TOKEN>" \
+  -F "kind=file" -F "file=@report.pdf"
+
+# Lấy lịch sử tin nhắn (lướt ngược before_seq hoặc bù tin after_seq&through_seq)
+curl -s "http://127.0.0.1:8080/api/v1/conversations/<CID>/messages?limit=30" \
+  -H "Authorization: Bearer <LAM_TOKEN>"
+
+# Tìm kiếm tin nhắn tiếng Việt có dấu (NFC, case-insensitive)
+curl -s --get "http://127.0.0.1:8080/api/v1/conversations/<CID>/messages/search" \
+  --data-urlencode "q=báo cáo" \
+  -H "Authorization: Bearer <LAM_TOKEN>"
+
+# Mở phòng theo visit_id & Tóm tắt tin chưa đọc (không dời mốc đọc)
+curl -s -X POST http://127.0.0.1:8080/api/v1/conversations/<CID>/read-state/open \
+  -H "Authorization: Bearer <LAM_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"visit_id":"40000000-0000-4000-8000-000000000001"}'
+
+curl -s -X POST http://127.0.0.1:8080/api/v1/conversations/<CID>/unread-summary \
+  -H "Authorization: Bearer <LAM_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"visit_id":"4000000-0000-4000-8000-000000000001"}'
+
+# Cập nhật mốc đọc tăng dần (gửi through_seq > latest_seq sẽ trả 422 READ_AHEAD)
+curl -s -X PUT http://127.0.0.1:8080/api/v1/conversations/<CID>/read-state \
+  -H "Authorization: Bearer <LAM_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"through_seq":12}'
+```
+Response `PUT /read-state` `200 OK`:
+```json
+{
+  "last_read_seq": 12,
+  "latest_seq": 12,
+  "unread_text_count": 0
+}
+```
+
+---
+
+## 4. Hướng dẫn Cài đặt, Cấu hình & Chạy lại (Reproducible Runbook)
+
+### 4.1 Yêu cầu môi trường
+
+- **Docker Engine + Docker Compose v2** (bắt buộc để chạy toàn bộ stack).
+- **Node.js 22.12+ & npm** (để chạy test frontend, Playwright E2E, Newman, Spectral/AsyncAPI CLI).
+- **Python 3.12+** (để chạy kiểm tra kiến trúc/contract, Locust, hoặc unit tests cục bộ).
+- Trên Windows: dùng **PowerShell** hoặc **Git Bash** (lệnh `make` dùng `SHELL := /bin/bash`, nên trên Windows nên chạy qua Git Bash / WSL hoặc dùng trực tiếp lệnh `docker compose` bên dưới).
+
+### 4.2 Cấu hình biến môi trường
+
+1. Sao chép file mẫu cho stack Docker (tùy chọn — Compose đã có giá trị dev mặc định an toàn cho local):
+   ```powershell
+   Copy-Item webchat\.env.example webchat\.env
+   ```
+   Các biến quan trọng trong `webchat/.env`:
+   - `JWT_SECRET`, `SERVICE_JWT_SECRET`, `JWT_ISSUER=webchat-identity`: **phải khớp** giữa Identity, Social và Chat.
+   - `POSTGRES_PASSWORD`: mật khẩu chung cho 3 database (`identity`, `social`, `chat`).
+   - `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`: tài khoản MinIO nội bộ cho Chat.
+   - `GATEWAY_PORT=8080` (đổi thành `18080` nếu cổng `8080` đang bận).
+   - `OLLAMA_MODEL=qwen3:4b-instruct`, `OLLAMA_NUM_THREADS=4`.
+   - `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION=eastasia`, `AZURE_SPEECH_VOICE=vi-VN-HoaiMyNeural` (tùy chọn cho `POST /api/v1/tts`; nếu để trống, web frontend dùng Web Speech API trên trình duyệt).
+
+2. Sao chép cấu hình cho frontend dev mode (nếu chạy Vite dev HMR):
+   ```powershell
+   Copy-Item webchat\web\.env.example webchat\web\.env
+   ```
+
+### 4.3 Khởi chạy Database, Migration, Seed dữ liệu & Toàn bộ Service
+
+Từ thư mục gốc repo `D:\SOA__INT3505E_1`:
+
+```bash
+# Cách 1 (Linux / macOS / Git Bash với Makefile):
+make up-all      # Build & khởi chạy 11 containers (3 Postgres, Redis, MinIO, Ollama, 3 backend, Gateway, Web)
+make ps          # Kiểm tra trạng thái healthy của tất cả containers
+make seed        # Nạp tài khoản mẫu: long, lam, nghia, tuan (mk: example123) + test1..test10 (mk: 123)
+```
 
 ```powershell
+# Cách 2 (PowerShell trên Windows — không cần make):
+docker compose -p webchat -f webchat/docker-compose.yml up -d --build --wait
+docker compose -p webchat -f webchat/docker-compose.yml ps
+docker compose -p webchat -f webchat/docker-compose.yml exec -e IDENTITY_SEED_TEST_USERS=true identity python scripts/seed.py
+```
+
+**Lưu ý về Database & Migration:**
+- **Identity:** `Dockerfile` tự động chạy `alembic upgrade head` trước khi khởi động Uvicorn (`:8001`).
+- **Social:** Compose chạy `python -m app.postgres` (áp dụng idempotent `app/schema.sql`) trước Uvicorn (`:8002`).
+- **Chat:** Compose chạy `python -m app.postgres` (áp dụng Alembic migrations `0001..0007`) trước Uvicorn (`:8003`).
+- **Ollama & Whisper:** Lần khởi động đầu tiên, container `ollama` tự tải model `qwen3:4b-instruct` (~2.5 GB) vào volume `ollama_models`; khi tóm tắt tin thoại lần đầu, Chat tải Whisper `base` vào volume `whisper_models`. Kiểm tra sẵn sàng:
+  ```powershell
+  docker compose -p webchat -f webchat/docker-compose.yml exec ollama ollama show qwen3:4b-instruct
+  ```
+
+Truy cập ứng dụng:
+- **Web Frontend:** `http://127.0.0.1:5173` (đăng nhập nhanh `long` / `example123`, `lam` / `example123`, hoặc đăng ký mới).
+- **API Gateway:** `http://127.0.0.1:8080/healthz`.
+
+### 4.4 Chạy lại toàn bộ các tầng kiểm thử
+
+#### A. Kiểm tra Kiến trúc, Contract & Frontend Unit Tests (không cần Docker)
+```powershell
+python webchat/scripts/check_domain_rules.py
+python webchat/contracts/check_shared.py
+npx --yes @stoplight/spectral-cli lint webchat/contracts/openapi.yaml
+npx --yes @asyncapi/cli@4.1.1 validate webchat/contracts/asyncapi.yaml
+
 npm.cmd --prefix webchat/web ci
-Copy-Item webchat/web/.env.example webchat/web/.env
+npm.cmd --prefix webchat/web test -- --run
+npm.cmd --prefix webchat/web run build
 ```
 
-Mở hai terminal tại gốc repo: `npm.cmd --prefix webchat/web run mock` để bật Prism tại
-`http://localhost:4010` và `npm.cmd --prefix webchat/web run dev` để bật frontend tại
-`http://127.0.0.1:5173`. Trên Linux/macOS dùng `npm` thay cho `npm.cmd`.
-Xem [hướng dẫn frontend](webchat/web/README.md) để chạy kiểm thử chi tiết.
+#### B. Kiểm thử Unit & Coverage từng dịch vụ Backend
+```powershell
+# 1. Identity (chạy trực tiếp bằng Python venv hoặc `make unit-test`)
+cd webchat/services/identity
+ruff check .
+pytest --cov=app --cov-report=term-missing -v
 
-## Xem Contract API
+# 2. Social (chạy trên QA Docker Compose cô lập với PostgreSQL thật)
+cd webchat/services/social
+docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env run --build --rm tests
+docker compose -p social-test -f compose.yaml -f compose.test.yaml --env-file tests/test.env down --volumes
 
-**Swagger UI (REST)**: chạy trong thư mục `webchat/contracts`.
-
-```bash
-docker run --rm -p 8081:8080 \
-  -e SWAGGER_JSON=/spec/openapi.yaml \
-  -v "$PWD:/spec" swaggerapi/swagger-ui
+# 3. Chat (chạy đủ 4 tầng Unit / Integration / Contract / E2E trên QA Docker Compose với PostgreSQL + MinIO thật)
+cd webchat/services/chat
+docker compose --env-file tests/test.env -p webchat-send-qa -f compose.yaml -f compose.test.yaml run --build --rm tests
+docker compose --env-file tests/test.env -p webchat-send-qa -f compose.yaml -f compose.test.yaml down --volumes
 ```
 
-Mở http://localhost:8081. Trên PowerShell, thay `\` bằng dấu `` ` `` và `$PWD` bằng `${PWD}`.
-Cách khác: mở https://editor.swagger.io/ rồi dán nội dung `openapi.yaml`.
+#### C. Kiểm thử Tích hợp Black-Box, Bảo mật, Chaos & E2E trên Live Stack (`http://127.0.0.1:8080`)
+```powershell
+# Schema OpenAPI live & X-Request-ID
+$env:BASE_URL="http://127.0.0.1:8080"
+python webchat/apitest/schema_check.py
 
-**AsyncAPI (WebSocket)**: mở https://studio.asyncapi.com/ rồi dán nội dung `asyncapi.yaml`. File này
-tham chiếu schema `Message` và `ErrorCode` trong `openapi.yaml`, nên khi xem bằng CLI cần để hai file
-cùng thư mục.
+# OWASP Security Probe (JWT alg=none, tampered sig, service-token confusion, header injection)
+node webchat/apitest/security_identity_probe.mjs
 
-**Kiểm tra Contract**
+# Black-box REST + WebSocket E2E (Identity -> Social -> WS -> History -> Read-State)
+node webchat/apitest/ws/e2e_chat_flow.mjs
 
-```bash
-npx @stoplight/spectral-cli lint webchat/contracts/openapi.yaml   # cần file .spectral.yaml: extends: ["spectral:oas"]
-npx @asyncapi/cli validate webchat/contracts/asyncapi.yaml
+# Newman Postman collections (01_auth, 02_social, 03_chat)
+npx --yes newman run webchat/apitest/collections/01_auth.postman_collection.json -e webchat/apitest/environments/webchat.local.postman_environment.json --bail
+npx --yes newman run webchat/apitest/collections/02_social.postman_collection.json -e webchat/apitest/environments/webchat.local.postman_environment.json --bail
+npx --yes newman run webchat/apitest/collections/03_chat.postman_collection.json -e webchat/apitest/environments/webchat.local.postman_environment.json --bail
+
+# Load smoke & Redis Outbox Chaos (Linux/Git Bash)
+node webchat/apitest/load_smoke.mjs
+bash webchat/apitest/chaos_redis_outbox.sh
+
+# Full Live Playwright E2E (2-3 trình duyệt thật)
+$env:WEBCHAT_LIVE_GATEWAY_URL="http://127.0.0.1:8080"
+npm.cmd --prefix webchat/web run test:e2e:live
 ```
 
-**Mock server (Prism) và demo**: chạy trong thư mục gốc repo.
-
-```bash
-npx @stoplight/prism-cli mock webchat/contracts/openapi.yaml -p 4010
-npx http-server -p 8081 -c-1          # rồi mở http://localhost:8081/docs/demo/swagger.html
-npx @asyncapi/cli bundle webchat/contracts/asyncapi.yaml -o webchat/contracts/asyncapi.bundled.yaml
+#### D. Dọn dẹp môi trường
+```powershell
+docker compose -p webchat -f webchat/docker-compose.yml down --remove-orphans
+# Thêm -v nếu muốn xóa sạch toàn bộ volume DB, MinIO, Ollama để reset từ đầu
 ```
 
-Trong Swagger UI chọn server `http://localhost:4010` để dùng "Try it out". Prism trả example thành công
-mặc định; muốn xem response lỗi thì gửi header `Prefer: code=401` (trang demo có sẵn ô nhập). Bản
-`asyncapi.bundled.yaml` không còn tham chiếu ngoài nên dán thẳng được vào AsyncAPI Studio. Kịch bản
-demo (gồm cả bước tóm tắt tin chưa đọc) và ảnh chụp nằm trong `docs/demo/`.
+---
 
-## Quy ước API
+## 5. Phương án Demo Dự phòng (Khi môi trường / mạng / LLM gặp sự cố)
 
-- Public API: `/api/v1`; Internal API (chỉ giữa các dịch vụ): `/internal/v1`; WebSocket: `/ws/v1/chat`.
-- JSON UTF-8, `snake_case`, ID là UUID, thời gian theo RFC 3339 UTC (hậu tố `Z`).
-- Mọi lỗi HTTP trả `ErrorResponse { request_id, error: { code, message, fields?, related_id? } }`;
-  client xử lý theo `error.code`.
-- Xác thực: JWT người dùng (`aud=webchat`, 3600 giây); JWT dịch vụ cho `/internal/v1`.
-- Phân trang: cursor (`limit`, `cursor`, `next_cursor`) cho Social; theo `seq`
-  (`before_seq`, `after_seq`, `through_seq`, `has_more`) cho tin nhắn.
+Khi trình diễn bị mất mạng, thiếu tài nguyên chạy Ollama/Whisper trên CPU, hoặc Docker gặp sự cố:
 
-## Phân công
+1. **Dự phòng 1 — Tắt/bỏ qua thành phần AI nặng khi mạng chậm:**
+   - Nếu `ollama` chưa kịp tải `qwen3:4b-instruct`, toàn bộ luồng MVP cốt lõi (Đăng ký/Đăng nhập, Kết bạn, Chat đôi/nhóm realtime WebSocket, Lịch sử, Tìm kiếm tiếng Việt, File/Audio, Mốc đọc, TTS trình duyệt) **vẫn hoạt động 100% độc lập**; endpoint tóm tắt sẽ trả về mã lỗi chuẩn `503 SUMMARY_UNAVAILABLE` mà không làm sập hệ thống.
+2. **Dự phòng 2 — Chạy API Mock Server (Prism) + Swagger UI + AsyncAPI Studio (không cần Docker backend):**
+   ```powershell
+   # Terminal 1: Bật Prism mock server sinh trực tiếp từ OpenAPI contract
+   npx --yes @stoplight/prism-cli mock webchat/contracts/openapi.yaml -p 4010
+   # Terminal 2: Phục vụ trang Swagger UI tích hợp sẵn ô chọn Prefer header
+   npx --yes http-server -p 8081 -c-1
+   ```
+   - Mở `http://localhost:8081/docs/demo/swagger.html`, chọn server `http://localhost:4010`, nhập token mẫu (vd `demo`) và chạy đúng 8 bước trong [`docs/demo/demo-script.md`](docs/demo/demo-script.md) (có thể nhập `Prefer: code=401`, `code=409, example=incomingRequestExists`, `code=503` để minh họa mã lỗi).
+   - Phần WebSocket mở tại [AsyncAPI Studio](https://studio.asyncapi.com/) bằng file [`webchat/contracts/asyncapi.bundled.yaml`](webchat/contracts/asyncapi.bundled.yaml).
+3. **Dự phòng 3 — Bộ ảnh chụp kiểm chứng ngoại tuyến (`docs/demo/screenshots/`):**
+   - Toàn bộ ảnh chụp 8 bước happy path + negative cases (`00-swagger-overview.png` đến `08d-readstate-422.png`) và các báo cáo HTML coverage ([`webchat/apitest/reports/chat-unit-coverage/index.html`](webchat/apitest/reports/chat-unit-coverage/index.html)) đã được lưu sẵn trong repository để trình chiếu ngay khi không thể chạy live.
+
+---
+
+## 6. Phân công nhóm & Quy trình phát triển
 
 | Thành viên | MSSV | Phụ trách chính |
 |---|---|---|
-| Đinh Quang Tuân | 24021654 | Repo, Contract OpenAPI/AsyncAPI, CI/CD, Docker Compose, Nginx, Identity, kiểm thử |
-| Phạm Minh Nghĩa | 24021584 | Social Service: kết bạn, hội thoại, nhóm, API kiểm tra quyền nội bộ |
-| Lê Thành Long | 24021552 | Chat Service: REST (lịch sử, tìm kiếm, tệp, mốc đọc, tóm tắt) và WebSocket |
-| Lại Tùng Lâm | 24021544 | Web frontend (React/TypeScript), TTS, E2E bằng Playwright |
+| **Đinh Quang Tuân** | 24021654 | Repo, Contract OpenAPI/AsyncAPI, CI/CD, Docker Compose, Nginx Gateway, Identity Service, kiểm thử & benchmark |
+| **Phạm Minh Nghĩa** | 24021584 | Social Service: kết bạn, hội thoại riêng/nhóm, Idempotency-Key, Internal Permissions API |
+| **Lê Thành Long** | 24021552 | Chat Service: REST (lịch sử, tìm kiếm NFC, attachments MinIO, read-state, tóm tắt Ollama/Whisper, TTS) & WebSocket |
+| **Lại Tùng Lâm** | 24021544 | Web Frontend (React/TypeScript), WebSocket reconnect/backfill, MediaRecorder, Web Speech TTS, Playwright E2E |
 
-Backlog được quản lý bằng GitHub Issues, mỗi issue gắn label theo dịch vụ
-(`identity`, `social`, `chat`, `web`, `infra`, `contract`) và milestone theo tuần (`W13`, `W14`, `W15`).
-
-## Kế hoạch
-
-| Tuần | Mục tiêu |
-|---|---|
-| 13 | Docker Compose, Nginx, CI; Identity hoàn chỉnh; khung Social và Chat; frontend đăng nhập và kết bạn trên mock |
-| 14 | Social hoàn chỉnh; Chat REST (lịch sử, mốc đọc, tóm tắt tin chưa đọc) và WebSocket gửi/nhận text; frontend nối backend thật – **demo được MVP lõi** |
-| 15 | Mở rộng: chat nhóm, tìm kiếm, tệp/audio, TTS; E2E hai trình duyệt; đo tải |
-
-## Quy trình làm việc
-
-- Nhánh `main` được bảo vệ; mỗi việc làm trên nhánh `feat/<dịch-vụ>-<mô-tả>` và gộp qua Pull Request
-  có ít nhất một người review.
-- Commit theo Conventional Commits, ví dụ `feat(social): accept friend request`.
-- Mọi thay đổi Contract API sửa `webchat/contracts/*.yaml` trước, rồi mới sửa code.
+- **Quy trình:** Quản lý backlog qua GitHub Issues & Milestones (`W13`, `W14`, `W15`), nhánh tính năng `feat/*` / `fix/*` gộp qua PR review, Conventional Commits, Contract-first (`webchat/contracts/*.yaml` sửa trước code).

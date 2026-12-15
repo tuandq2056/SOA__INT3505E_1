@@ -133,7 +133,7 @@ export function AuthPage() {
             {isRegister && <div className="form-field">
               <label htmlFor="display_name">Tên hiển thị (không bắt buộc)</label>
               <div className={`input-wrap ${errors.display_name ? 'input-invalid' : ''}`}><Icon name="sparkles" size={20} /><input ref={displayNameRef} id="display_name" name="display_name" placeholder="Tên bạn muốn mọi người nhìn thấy" maxLength={64} value={displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy} aria-invalid={!!errors.display_name} aria-describedby={errors.display_name ? 'display-name-error' : 'display-name-hint'} /></div>
-              {errors.display_name ? <p id="display-name-error" className="field-error">{errors.display_name}</p> : <p id="display-name-hint" className="field-hint">Có thể trùng với người khác và đổi bất cứ lúc nào.</p>}
+              {errors.display_name ? <p id="display-name-error" className="field-error">{errors.display_name}</p> : <p id="display-name-hint" className="field-hint">Có thể trùng với người khác.</p>}
             </div>}
             <div className="form-field">
               <label htmlFor="password">Mật khẩu</label>
