@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 
 class ChatError(Exception):
@@ -30,6 +30,13 @@ class Model(BaseModel):
 class Text(Model):
     type: Literal["text"]
     text: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_text(cls, text: str) -> str:
+        if not text.strip():
+            raise ValueError("Message text cannot be blank.")
+        return text
 
 
 class Media(Model):
