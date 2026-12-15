@@ -397,6 +397,8 @@ export function ConversationPanel({
     hasMore,
     paging,
     loadOlder,
+    loadUntilMessage,
+    cancelOlder,
     reloadHistory,
     connection,
     pending,
@@ -458,6 +460,7 @@ export function ConversationPanel({
   const [searchPaging, setSearchPaging] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchJumpNotice, setSearchJumpNotice] = useState('');
+  const [searchJumping, setSearchJumping] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
 
   const [recording, setRecording] = useState(false);
@@ -472,6 +475,10 @@ export function ConversationPanel({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchControllerRef = useRef<AbortController | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const jumpTokenRef = useRef(0);
+  const pendingJumpRef = useRef<{ id: string; token: number } | null>(null);
+  const cancelOlderRef = useRef(cancelOlder);
+  cancelOlderRef.current = cancelOlder;
 
   const firstScroll = useRef(true);
   const nearBottom = useRef(true);
@@ -628,6 +635,9 @@ export function ConversationPanel({
       cancelRecordingRef.current();
       searchControllerRef.current?.abort();
       searchControllerRef.current = null;
+      jumpTokenRef.current += 1;
+      pendingJumpRef.current = null;
+      cancelOlderRef.current();
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = null;
@@ -639,6 +649,9 @@ export function ConversationPanel({
     cancelRecordingRef.current();
     searchControllerRef.current?.abort();
     searchControllerRef.current = null;
+    jumpTokenRef.current += 1;
+    pendingJumpRef.current = null;
+    cancelOlderRef.current();
 
     setDraft('');
     setDraftError('');
@@ -662,6 +675,7 @@ export function ConversationPanel({
     setSearchPaging(false);
     setSearchError('');
     setSearchJumpNotice('');
+    setSearchJumping(false);
     setHighlightedMessageId(null);
 
     firstScroll.current = true;
@@ -684,8 +698,31 @@ export function ConversationPanel({
     }
   }, [searchOpen]);
 
+  const highlightMessage = useCallback((messageId: string) => {
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(current => (current === messageId ? null : current));
+      highlightTimerRef.current = null;
+    }, 1800);
+  }, []);
+
   useEffect(() => {
     if (historyLoading || !area.current) return;
+    const pendingJump = pendingJumpRef.current;
+    if (pendingJump) {
+      const target = [...area.current.querySelectorAll<HTMLElement>('[data-message-id]')].find(
+        element => element.getAttribute('data-message-id') === pendingJump.id,
+      );
+      if (target) {
+        pendingJumpRef.current = null;
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        highlightMessage(pendingJump.id);
+      }
+      return;
+    }
     if (olderScroll.current && !paging) {
       const position = olderScroll.current;
       area.current.scrollTop = position.top + area.current.scrollHeight - position.height;
@@ -698,7 +735,7 @@ export function ConversationPanel({
     }
     firstScroll.current = false;
     forceScroll.current = false;
-  }, [messages, pending, historyLoading, paging]);
+  }, [messages, pending, historyLoading, paging, highlightMessage]);
 
   useEffect(() => {
     if (summary && !summaryDismissed && summaryCard.current && area.current) {
@@ -1036,33 +1073,68 @@ export function ConversationPanel({
   function closeSearch() {
     searchControllerRef.current?.abort();
     searchControllerRef.current = null;
+    jumpTokenRef.current += 1;
+    pendingJumpRef.current = null;
+    cancelOlder();
     setSearchLoading(false);
     setSearchPaging(false);
+    setSearchJumping(false);
     setSearchJumpNotice('');
     setSearchOpen(false);
   }
 
-  function jumpToMessage(messageId: string) {
+  async function jumpToMessage(item: Message) {
     setSearchJumpNotice('');
     const container = area.current;
     if (!container) return;
 
-    const target = [...container.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-      element => element.getAttribute('data-message-id') === messageId,
-    );
+    const findTarget = () =>
+      [...container.querySelectorAll<HTMLElement>('[data-message-id]')].find(
+        element => element.getAttribute('data-message-id') === item.id,
+      );
 
-    if (target) {
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-      setHighlightedMessageId(messageId);
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
+    const existingTarget = findTarget();
+    if (existingTarget) {
+      jumpTokenRef.current += 1;
+      pendingJumpRef.current = null;
+      setSearchJumping(false);
+      existingTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      highlightMessage(item.id);
+      return;
+    }
+
+    const token = ++jumpTokenRef.current;
+    pendingJumpRef.current = { id: item.id, token };
+    nearBottom.current = false;
+    firstScroll.current = false;
+    olderScroll.current = null;
+    setSearchJumping(true);
+
+    const outcome = await loadUntilMessage(item.id, item.seq);
+    if (!mountedRef.current || jumpTokenRef.current !== token) {
+      return;
+    }
+
+    setSearchJumping(false);
+    if (outcome === 'found') {
+      if (pendingJumpRef.current?.token === token) {
+        const renderedTarget = findTarget();
+        if (renderedTarget) {
+          pendingJumpRef.current = null;
+          renderedTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          highlightMessage(item.id);
+        }
       }
-      highlightTimerRef.current = window.setTimeout(() => {
-        setHighlightedMessageId(current => (current === messageId ? null : current));
-        highlightTimerRef.current = null;
-      }, 1800);
-    } else {
-      setSearchJumpNotice('Tin nhắn này nằm ở phần lịch sử cũ hơn chưa được tải.');
+      return;
+    }
+
+    if (pendingJumpRef.current?.token === token) {
+      pendingJumpRef.current = null;
+    }
+    if (outcome === 'not_found') {
+      setSearchJumpNotice('Không tìm thấy tin nhắn này trong lịch sử cuộc trò chuyện.');
+    } else if (outcome === 'error') {
+      setSearchJumpNotice('Chưa thể tải lịch sử cũ hơn để chuyển tới tin nhắn.');
     }
   }
 
@@ -1198,15 +1270,6 @@ export function ConversationPanel({
               </button>
             </>
           )}
-          <button
-            type="button"
-            className="icon-button chat-refresh"
-            aria-label="Tải lại lịch sử tin nhắn"
-            disabled={historyLoading}
-            onClick={reloadHistory}
-          >
-            <Icon name="refresh" className={historyLoading ? 'rotating' : undefined} />
-          </button>
         </div>
       </header>
 
@@ -1456,7 +1519,9 @@ export function ConversationPanel({
                         type="button"
                         className="chat-search-item"
                         data-testid="message-search-item"
-                        onClick={() => jumpToMessage(item.id)}
+                        onClick={() => {
+                          void jumpToMessage(item);
+                        }}
                       >
                         <div className="chat-search-item-meta">
                           <strong>{item.sender.username}</strong>
@@ -1481,6 +1546,12 @@ export function ConversationPanel({
                 >
                   {searchPaging ? 'Đang tải thêm…' : 'Xem kết quả cũ hơn'}
                 </button>
+              )}
+              {searchJumping && (
+                <div className="chat-search-status" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>Đang tải lịch sử cũ để chuyển tới tin nhắn…</span>
+                </div>
               )}
               {searchJumpNotice && (
                 <p className="chat-search-jump-notice" role="status">

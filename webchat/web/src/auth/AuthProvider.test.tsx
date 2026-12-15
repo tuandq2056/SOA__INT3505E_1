@@ -261,4 +261,68 @@ describe('authentication lifecycle', () => {
     expect(window.location.hash).toBe('#/login')
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('calls POST /api/v1/auth/logout with refresh_token and Bearer token on logout', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({ ...token('access-1'), refresh_token: 'rt-1', refresh_expires_in: 86400 }))
+      .mockResolvedValueOnce(response(currentUser))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetch)
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await act(async () => { await result.current.login(credentials) })
+
+    act(() => { result.current.logout() })
+
+    expect(result.current.status).toBe('anonymous')
+    expect(sessionStorage.getItem(sessionKey)).toBeNull()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(fetch.mock.calls[2][0]).toMatch(/\/api\/v1\/auth\/logout$/)
+    expect(fetch.mock.calls[2][1].method).toBe('POST')
+    expect(fetch.mock.calls[2][1].headers.Authorization).toBe('Bearer access-1')
+    expect(JSON.parse(fetch.mock.calls[2][1].body as string)).toEqual({ refresh_token: 'rt-1' })
+  })
+
+  it('calls POST /api/v1/auth/revoke with revoke_all=true on revokeAllSessions', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({ ...token('access-2'), refresh_token: 'rt-2', refresh_expires_in: 86400 }))
+      .mockResolvedValueOnce(response(currentUser))
+      .mockResolvedValueOnce(response({ revoked: 2 }))
+    vi.stubGlobal('fetch', fetch)
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await act(async () => { await result.current.login(credentials) })
+    await act(async () => { await result.current.revokeAllSessions() })
+
+    expect(result.current.status).toBe('anonymous')
+    expect(sessionStorage.getItem(sessionKey)).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch.mock.calls[2][0]).toMatch(/\/api\/v1\/auth\/revoke$/)
+    expect(fetch.mock.calls[2][1].method).toBe('POST')
+    expect(fetch.mock.calls[2][1].headers.Authorization).toBe('Bearer access-2')
+    expect(JSON.parse(fetch.mock.calls[2][1].body as string)).toEqual({ revoke_all: true })
+  })
+
+  it('refreshes an expired access token on reload using stored refreshToken', async () => {
+    sessionStorage.setItem(sessionKey, JSON.stringify({
+      accessToken: 'expired-access',
+      expiresAt: Date.now() - 1000,
+      refreshToken: 'rt-old',
+      refreshExpiresAt: Date.now() + 86_400_000,
+    }))
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({ ...token('refreshed-access', 3600), refresh_token: 'rt-new', refresh_expires_in: 86400 }))
+      .mockResolvedValueOnce(response(currentUser))
+    vi.stubGlobal('fetch', fetch)
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(result.current.status).toBe('authenticated'))
+
+    expect(result.current.accessToken).toBe('refreshed-access')
+    expect(fetch.mock.calls[0][0]).toMatch(/\/api\/v1\/auth\/refresh$/)
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({ refresh_token: 'rt-old' })
+    const saved = JSON.parse(sessionStorage.getItem(sessionKey)!)
+    expect(saved.accessToken).toBe('refreshed-access')
+    expect(saved.refreshToken).toBe('rt-new')
+  })
 })

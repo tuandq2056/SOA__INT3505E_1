@@ -66,16 +66,29 @@ export function ProfileDialog({
   profile,
   onClose,
   onLogout,
+  onRevokeAll,
 }: {
   user: PublicUser;
   profile: PublicUserV2 | null;
   onClose: () => void;
   onLogout: () => void;
+  onRevokeAll?: () => Promise<void>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [revoking, setRevoking] = useState(false);
   const currentDisplayName = profile?.display_name || user.username;
 
   useEffect(() => { ref.current?.showModal(); }, []);
+
+  async function handleRevokeAll() {
+    if (!onRevokeAll || revoking) return;
+    setRevoking(true);
+    try {
+      await onRevokeAll();
+    } finally {
+      setRevoking(false);
+    }
+  }
 
   return <dialog ref={ref} className="profile-dialog" aria-labelledby="profile-heading" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <button className="icon-button dialog-close" aria-label="Đóng thông tin tài khoản" onClick={onClose}><Icon name="close" /></button>
@@ -83,12 +96,17 @@ export function ProfileDialog({
     <h2 id="profile-heading">{currentDisplayName}</h2>
     <p className="profile-username">@{user.username}</p>
     <div className="profile-detail"><Icon name="user" /><span>User ID (định danh duy nhất)<strong className="profile-userid">{user.id}</strong></span></div>
-    <button className="secondary-button logout-profile" onClick={onLogout}><Icon name="logout" size={19} />Đăng xuất</button>
+    <button className="secondary-button logout-profile" disabled={revoking} onClick={onLogout}><Icon name="logout" size={19} />Đăng xuất</button>
+    {onRevokeAll && (
+      <button type="button" className="text-button revoke-all-profile" disabled={revoking} onClick={() => { void handleRevokeAll(); }}>
+        {revoking ? 'Đang đăng xuất mọi thiết bị…' : 'Đăng xuất tất cả thiết bị'}
+      </button>
+    )}
   </dialog>;
 }
 
 function ChatWorkspace() {
-  const { user, profile, accessToken, setProfile, logout } = useAuth();
+  const { user, profile, accessToken, setProfile, logout, revokeAllSessions } = useAuth();
   const runtime = useChatRuntime();
   const { ensureConversations } = runtime;
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -310,15 +328,6 @@ function ChatWorkspace() {
           >
             <Icon name="plus" size={20} />
           </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Tải lại danh sách trò chuyện"
-            disabled={listLoading}
-            onClick={() => setListRevision(value => value + 1)}
-          >
-            <Icon name="refresh" className={listLoading ? 'rotating' : undefined} />
-          </button>
         </div>
       </header>
       <label className="conversation-search"><Icon name="search" size={20} /><input type="search" placeholder="Tìm cuộc trò chuyện" aria-label="Tìm cuộc trò chuyện" value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -377,7 +386,7 @@ function ChatWorkspace() {
         />
       </> : selected ? <ConversationPanel key={selected.id} conversation={selected} user={user} onBack={() => setMobileOpen(false)} onConversationUpdated={registerConversation} /> : <div className="chat-welcome"><span className="chat-welcome-plane"><Icon name="plane" size={58} /></span><span className="eyebrow">CÙNG NHAU, GẦN HƠN</span><h2>Mỗi lời chào,<br />một kết nối mới.</h2><p>Chọn một cuộc trò chuyện để xem những<br />câu chuyện của bạn.</p></div>}
     </section>
-    {profileOpen && <ProfileDialog user={user} profile={profile} onClose={() => setProfileOpen(false)} onLogout={logout} />}
+    {profileOpen && <ProfileDialog user={user} profile={profile} onClose={() => setProfileOpen(false)} onLogout={logout} onRevokeAll={revokeAllSessions} />}
     {createGroupOpen && accessToken && (
       <CreateGroupDialog
         accessToken={accessToken}
