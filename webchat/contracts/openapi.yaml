@@ -1738,7 +1738,7 @@ components:
           minLength: 8
           maxLength: 128
         display_name:
-          type: string
+          type: [string, "null"]
           minLength: 1
           maxLength: 64
           description: Optional mutable non-unique display name. Defaults to normalized username when omitted.
