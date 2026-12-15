@@ -1,0 +1,30 @@
+﻿    70	tuandq2056
+    54	Nala
+    29	hsrassiw
+    18	longlt-123
+     1	Đinh Quang Tuân
+895bd00 Merge pull request #45 from tuandq2056/fe/design_w14 feat(web): remove chat refresh buttons, auto-load history on search j…
+c076248 Merge pull request #44 from tuandq2056/fe/design_w14 Fe/design w14
+4ff8b8c Merge pull request #43 from tuandq2056/chat/validate feat(chat): enforce non-blank text messages and update file type validate
+4ad7587 Merge pull request #42 from tuandq2056/fe/design_w14 Fe/design w14
+52b8232 Merge pull request #40 from tuandq2056/feat/identity-display-name Feat/identity display name
+ba391d3 Merge pull request #41 from tuandq2056/fe/design_w14 Fe/design w14
+1a3aa6c Merge pull request #39 from tuandq2056/chat/recap_messages Chat/recap messages
+d758076 Merge pull request #37 from tuandq2056/fe/design_w14 Fe/design w14
+789ae46 Merge pull request #35 from tuandq2056/chat/recap_messages feat: add conversation read state and summary endpoints
+30658d4 Merge pull request #34 from tuandq2056/services/social feat(social): group creation, Idempotency-Key, conversation list (#13 #14 #15)
+dbcf9d1 Merge pull request #32 from tuandq2056/feat/infra-identity Feat/infra identity
+b9118fc Merge pull request #33 from tuandq2056/services/chat Services/chat: file and search
+ec8b68e Merge pull request #31 from tuandq2056/feat/infra-identity Feat/infra identity
+b30ab0c Merge pull request #30 from tuandq2056/feat/infra-identity Feat/infra identity
+82ed140 Merge pull request #27 from tuandq2056/docs/design-review-w12 docs: add week 12 design review (AsyncAPI, examples, demo, reports)
+9e54c51 fix(social): review findings
+
+ webchat/services/social/app/postgres.py            |  8 +++---
+ webchat/services/social/app/routes.py              | 13 ++++++++-
+ webchat/services/social/app/schema.sql             |  3 ++
+ webchat/services/social/tests/helpers.py           | 10 +++++++
+ .../services/social/tests/test_conversations.py    | 32 +++++++++++++---------
+ webchat/services/social/tests/test_groups.py       | 16 +++++++++--
+ webchat/services/social/tests/test_permissions.py  | 14 ++++++++--
+ 7 files changed, 73 insertions(+), 23 deletions(-)

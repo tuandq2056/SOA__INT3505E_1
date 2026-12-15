@@ -1,0 +1,200 @@
+﻿fe3c092	2026-12-15	longlt-123	895bd00	fix(identity): env
+895bd00	2026-12-15	Lại Tùng Lâm	9cbb14d 154c801	Merge pull request #45 from tuandq2056/fe/design_w14
+154c801	2026-12-15	Nala	9cbb14d	feat(web): remove chat refresh buttons, auto-load history on search jump, and wire auth logout/refresh/revoke
+9cbb14d	2026-12-15	tuandq2056	3a8d8b1	docs(report): add automated testing, Locust 5-type performance, and security reports
+3a8d8b1	2026-12-15	tuandq2056	26791b1	test(apitest): add Google OAuth and Azure TTS live probes and sync contract/E2E suites
+26791b1	2026-12-15	tuandq2056	60b099c	feat(identity,web,contracts): enforce strong registration password policy without spaces
+60b099c	2026-12-15	tuandq2056	c076248	fix(identity,infra): default Google OAuth callback to web origin and dev HTTP cookie
+c076248	2026-12-15	Lại Tùng Lâm	4ff8b8c ac67d36	Merge pull request #44 from tuandq2056/fe/design_w14
+ac67d36	2026-12-15	Lại Tùng Lâm	b073dc3 4ff8b8c	Merge branch 'main' into fe/design_w14
+4ff8b8c	2026-12-15	Thanh Long	664f22e 369e48b	Merge pull request #43 from tuandq2056/chat/validate
+369e48b	2026-12-15	longlt-123	1d1eec6	fix(spec): disallow null display_name on profile update
+1d1eec6	2026-12-15	longlt-123	0f11652	fix(CI): fix spec
+0f11652	2026-12-15	longlt-123	8aa1557	chore(chat): update test requirement
+8aa1557	2026-12-14	longlt-123	664f22e	feat(chat): enforce non-blank text messages and update file type validation in API
+b073dc3	2026-12-13	Nala	a39a1c7	test(web): cover Issue #26 boundary checks in full-live E2E
+664f22e	2026-12-09	Nala	d782f28	fix(web): remove display name editing from profile dialog
+d782f28	2026-12-09	longlt-123	17477e6	docs(api-design-patterns): add comprehensive documentation of implemented API design patterns in WebChat
+17477e6	2026-12-09	tuandq2056	002e38e	test(portman): expand chained E2E (33 steps) and variation tests (52 cases)
+a39a1c7	2026-12-09	Nala	a6e3b05	fix(identity): validate display_name payload in request schemas
+002e38e	2026-12-09	longlt-123	63d667c 4ad7587	Merge branch 'main' of https://github.com/tuandq2056/SOA__INT3505E_1
+63d667c	2026-12-09	longlt-123	5dfd7e7	docs(main): update openAPI spec and MVP report
+a6e3b05	2026-12-09	Nala	4ad7587	fix(contracts): forbid NUL and whitespace-only display_name in OpenAPI
+4ad7587	2026-12-09	Lại Tùng Lâm	5dfd7e7 ae3c148	Merge pull request #42 from tuandq2056/fe/design_w14
+ae3c148	2026-12-09	Nala	a82a554	fix(web): redirect to root endpoint after successful login and Google callback
+a82a554	2026-12-09	Nala	3f7dd3e	fix(identity): flush OAuth user before inserting oauth_identities
+3f7dd3e	2026-12-09	Nala	5e4fc8b	test(web): cover Google OAuth client, StrictMode callback, and login UI
+5e4fc8b	2026-12-09	Nala	5dfd7e7	feat(web): add Google OAuth login flow and callback exchange
+5dfd7e7	2026-12-09	tuandq2056	52b8232	ci(webchat): pin @asyncapi/cli@4.1.1 for Node 22 and sync Portman collections
+52b8232	2026-12-09	Đinh Quang Tuân	ba391d3 8a07ac0	Merge pull request #40 from tuandq2056/feat/identity-display-name
+ba391d3	2026-12-09	Lại Tùng Lâm	1a3aa6c 58d6857	Merge pull request #41 from tuandq2056/fe/design_w14
+8a07ac0	2026-12-09	tuandq2056	c1cb0cb 1a3aa6c	Merge remote-tracking branch 'origin/main' into feat/identity-display-name
+58d6857	2026-12-09	Nala	c2f8c08	test(web): cover unread counting and read updates for audio messages
+c2f8c08	2026-12-09	Nala	875afe4	feat(web): count audio messages as unread across badges and read state
+c1cb0cb	2026-12-09	tuandq2056	8a4a025	fix(apitest,contracts): sync Portman/Schemathesis Newman suites for display_name
+875afe4	2026-12-09	Nala	ef008ca	test(web): cover live TTS no-replay across fast room switch
+ef008ca	2026-12-09	Nala	ca3340d	fix(web): skip replaying already spoken live messages on reopen
+8a4a025	2026-12-09	tuandq2056	63a278d	feat(web): support display_name, user_id profile view, and username tags
+63a278d	2026-12-09	tuandq2056	6ed7a5f	feat(identity): separate display_name from user_id and username
+6ed7a5f	2026-12-09	tuandq2056	e1e5182	feat(contracts): add display_name and PATCH /api/v2/users/me
+e1e5182	2026-12-09	tuandq2056	faf9033	test(apitest,identity): add suite reporting, Locust shapes, and Redis/main coverage
+ca3340d	2026-12-09	Nala	bad6b46	test(web): cover unread highlight cleanup on reply, dismiss, and reopen
+bad6b46	2026-12-09	Nala	3a85c5a	fix(web): clear unread highlight on leave, reply, and summary dismiss
+3a85c5a	2026-12-08	Nala	6fd0334 1a3aa6c	Merge branch 'main' of https://github.com/tuandq2056/SOA__INT2505E_1 into fe/design_w14
+1a3aa6c	2026-12-08	Thanh Long	d758076 8ace1a8	Merge pull request #39 from tuandq2056/chat/recap_messages
+8ace1a8	2026-12-08	longlt-123	33b3aa6 d758076	Merge branch 'main' of https://github.com/tuandq2056/SOA__INT3505E_1 into chat/recap_messages
+6fd0334	2026-12-08	Nala	5a37aaa	test(web): cover read receipts and auto-play on room reopen
+5a37aaa	2026-12-08	Nala	1c05597	feat(web): distinguish delivered vs read receipts and auto-play unread on reopen
+1c05597	2026-12-08	Nala	a655d19	feat(chat): add peer read receipt endpoint and websocket read updates
+33b3aa6	2026-12-08	longlt-123	02de15d	feat: enhance voice message handling with transcription and summary capabilities
+a655d19	2026-12-08	Nala	cc0c919	test(e2e): cover unread divider, unread TTS replay, audio UI, and group member addition
+cc0c919	2026-12-08	Nala	caa0fe7	feat(web): add clickable unread summary divider and add-friends-to-group UI
+caa0fe7	2026-12-08	Nala	fdaca31	feat(web): hide audio filenames and preview image/video attachments inline
+fdaca31	2026-12-08	Nala	a313730	feat(web): preserve unread boundary and replay unread messages on TTS toggle
+a313730	2026-12-08	Nala	c40d63b	feat(social): support adding friends to an existing group conversation
+d758076	2026-12-08	Thanh Long	faf9033 c40d63b	Merge pull request #37 from tuandq2056/fe/design_w14
+c40d63b	2026-12-08	Nala	e0afaed	fix(ci): wait for Ollama model readiness before live UI E2E
+e0afaed	2026-12-08	Nala	20207c4	test(e2e): extend Week 15 live AI summary timeout for CPU runners
+20207c4	2026-12-08	Nala	7ca837c	fix(web): extend nginx proxy_read_timeout to 620s for AI summary routes
+7ca837c	2026-12-08	Nala	b5644c7	test(web): use cross-realm Blob check in attachment download test
+b5644c7	2026-12-08	tuandq2056	3cc614d	feat(tts): synthesize Vietnamese female voice via Azure Speech
+3cc614d	2026-12-08	Nala	e44ecac	test(web): cover AI summary and visit read-state in E2E and docs
+e44ecac	2026-12-08	Nala	ac85773	feat(web): add AI summary panel, clarify TTS toggle, and fix voice stop race
+ac85773	2026-12-08	Nala	4127e87	feat(web): integrate visit read-state and AI range summary in chat runtime
+4127e87	2026-12-08	Nala	efc21c1	feat(web): add open read-state and AI summary API clients
+efc21c1	2026-12-08	Nala	974c160 789ae46	Merge branch 'fe/design_w14' of https://github.com/tuandq2056/SOA__INT2505E_1 into fe/design_w14
+789ae46	2026-12-08	Lại Tùng Lâm	a754b3d 02de15d	Merge pull request #35 from tuandq2056/chat/recap_messages
+974c160	2026-12-08	Nala	a754b3d	feat(web): add group chat, message search, attachments, voice recorder and TTS (week 15)
+02de15d	2026-12-08	longlt-123	c772a59	feat: add conversation read state and summary endpoints
+a754b3d	2026-12-08	Nala	faf9033	feat(w14): fix ui and done isssue w14
+faf9033	2026-12-07	tuandq2056	f84e70e	feat(apitest,ci): add Locust p50/p95/p99 REST & WebSocket load test suite
+f84e70e	2026-12-07	tuandq2056	30658d4	ci(webchat): enable Portman Variation Tests (38 cases) alongside chained E2E
+30658d4	2026-12-07	Đinh Quang Tuân	c772a59 9e54c51	Merge pull request #34 from tuandq2056/services/social
+9e54c51	2026-12-07	hsrassiw	fa182d6	fix(social): review findings
+fa182d6	2026-12-07	hsrassiw	d118e48	chore(social): remove todo stub and duplicate query
+d118e48	2026-12-07	hsrassiw	391a558	test(social): conversation list (#14)
+391a558	2026-12-07	hsrassiw	563afc7	feat(social): idempotency key for groups (#13)
+c772a59	2026-12-07	tuandq2056	c5a3f18	ci(microservices): isolate Identity+Gateway CI and keep WebChat CI strictly real-green
+c5a3f18	2026-12-07	tuandq2056	dbcf9d1	fix(identity,gateway,apitest): decouple gateway DNS, harden Postgres/Redis edge cases, and offload PBKDF2
+563afc7	2026-12-07	hsrassiw	d4bbb5a	test(social): group permissions (#15)
+dbcf9d1	2026-12-07	Đinh Quang Tuân	b9118fc 9e6b9b8	Merge pull request #32 from tuandq2056/feat/infra-identity
+9e6b9b8	2026-12-07	tuandq2056	2bd137c	ci(webchat): quote benchmark step name containing #6
+2bd137c	2026-12-07	tuandq2056	5b14adb	fix(apitest): use through_seq in load_benchmark read-state payload
+5b14adb	2026-12-07	tuandq2056	a6a55f9	ci(webchat): separate required main gates from advisory deep fuzz/security/chaos probes
+d4bbb5a	2026-12-07	hsrassiw	d76d447	feat(social): create group (#13)
+a6a55f9	2026-12-07	tuandq2056	acded88	chore(infra,docs): update compose, CI, Makefile, and docs for services/identity
+acded88	2026-12-07	tuandq2056	dce1e84	chore(social): remove unused legacy webchat/social scaffold
+dce1e84	2026-12-07	tuandq2056	8057b04	refactor(identity): move identity service into webchat/services/identity
+8057b04	2026-12-07	tuandq2056	27745e0	chore(chat): remove unused legacy webchat/chat scaffold
+27745e0	2026-12-07	tuandq2056	2975194	ci(webchat): split load-smoke, portman-e2e, and schemathesis-gateway jobs
+d76d447	2026-12-07	hsrassiw	8b70263	feat(social): validate group input (#13)
+8b70263	2026-12-07	hsrassiw	b9118fc	chore(social): remove unused week 13 scaffold
+2975194	2026-12-07	tuandq2056	146f15f	ci(webchat): wire Portman E2E & Schemathesis-Newman fuzz runs in CI and Makefile
+146f15f	2026-12-07	tuandq2056	01c4c87	test(apitest): add Schemathesis-to-Newman fuzzer generator & compiled collections
+01c4c87	2026-12-07	tuandq2056	45c49d7	test(apitest): add Portman full-contract chained E2E & variation configs
+b9118fc	2026-12-07	Đinh Quang Tuân	ec8b68e 2adb373	Merge pull request #33 from tuandq2056/services/chat
+2adb373	2026-12-07	longlt-123	ed234a2	feat(search): add message search API and related functionality
+ed234a2	2026-12-07	longlt-123	ec8b68e	feat: Implement attachment expiry and upload completion tracking
+45c49d7	2026-12-07	tuandq2056	03cd6ce	docs(report,readme): update README and add Week 14-15 quality & lifecycle report
+03cd6ce	2026-12-07	tuandq2056	c492853	test(identity,perf): add v1/v2 lifecycle, operability tests and ab benchmark script
+c492853	2026-12-07	tuandq2056	f059894	feat(contracts,gateway,identity): add v2 users/me, v1 deprecation headers, readyz & metrics
+f059894	2026-12-07	tuandq2056	779c3a2	chore(identity): remove unused repository.py stub
+779c3a2	2026-12-07	tuandq2056	af257ef	ci(webchat): wire Identity Schemathesis, k6, OWASP & chaos checks in CI and Makefile
+af257ef	2026-12-07	tuandq2056	3be30e3	test(apitest): add Grafana k6 load, live OWASP probe & Redis outbox chaos scripts
+3be30e3	2026-12-07	tuandq2056	2e3b444	test(identity): add concurrency race, anti-hijack, security & outbox chaos tests
+2e3b444	2026-12-07	tuandq2056	4e9724d	test(identity): add Schemathesis and Hypothesis OpenAPI contract fuzzing suite
+4e9724d	2026-12-07	tuandq2056	116533b	security(gateway): add edge rate limit 429, JSON /internal/ 404 & security headers
+116533b	2026-12-07	tuandq2056	48eb967	security(identity): add brute-force 429, immediate JWT revocation & HTTP hardening
+48eb967	2026-12-07	tuandq2056	97cb2fd	security(identity): add prod secret guard, JWT iat_ms, and strict OAuth verification
+97cb2fd	2026-12-07	tuandq2056	1e26b72	fix(contracts,identity): strict revoke schema and document 429 RATE_LIMITED
+1e26b72	2026-12-07	tuandq2056	57ce931	chore(identity): add dev test deps, schemathesis config, and cache ignore
+57ce931	2026-12-07	tuandq2056	7a407ec	feat(test,ci): add 100x10k load benchmark and p95 report (#6)
+7a407ec	2026-12-07	tuandq2056	f22aed0	fix(gateway,identity,contracts): enforce ErrorResponse on 404/413/502/503/504 and strict nested schema checks (#1, #4, #5)
+ec8b68e	2026-12-07	Đinh Quang Tuân	b30ab0c f22aed0	Merge pull request #31 from tuandq2056/feat/infra-identity
+f22aed0	2026-12-07	tuandq2056	77d8745	feat(identity,infra): implement Google OAuth 2.0 + PKCE start/exchange endpoints
+77d8745	2026-12-07	tuandq2056	876ad94	feat(identity): add Google OAuth 2.0 + PKCE schema, ports, and outbound adapters
+876ad94	2026-12-07	tuandq2056	55dc04e	feat(identity): add transactional outbox and async Redis event relay
+55dc04e	2026-12-07	tuandq2056	ca00819	feat(infra): add Redis 7 broker and cache service to Docker Compose
+ca00819	2026-12-07	tuandq2056	2c58ce5	perf(identity): tune asyncpg connection pool, pre-ping, and command timeout
+2c58ce5	2026-12-07	tuandq2056	a1099b7	perf(gateway,web): configure Nginx upstream keepalive pools and proxy timeouts
+a1099b7	2026-12-06	tuandq2056	c5b4532	test(e2e,ci): add full Identity E2E flow, refresh/revoke Newman tests, and containerized web E2E
+c5b4532	2026-12-06	tuandq2056	639f141	ci(webchat): add 5th load-smoke CI job and Gateway-Identity load test (#3, #6)
+639f141	2026-12-06	tuandq2056	79d7cf7	test(contracts): enforce strict OpenAPI schemas and Identity contract check (#5)
+79d7cf7	2026-12-06	tuandq2056	29af912	feat(identity,contracts): add hashed refresh token rotation and revoke endpoints
+29af912	2026-12-06	tuandq2056	7b8f05e	feat(infra): containerize web SPA behind Nginx in Docker Compose (#2)
+7b8f05e	2026-12-06	tuandq2056	b30ab0c	feat(gateway,identity): propagate X-Request-ID and log request traces (#4)
+b30ab0c	2026-12-01	Đinh Quang Tuân	6876b05 9f46638	Merge pull request #30 from tuandq2056/feat/infra-identity
+9f46638	2026-12-01	tuandq2056	e22eeb9	feat(web,social,infra): add full-live UI E2E, SOC5 conversations API, and Makefile
+e22eeb9	2026-12-01	tuandq2056	9cc5db1 a3d40bc	Merge remote-tracking branch 'origin/services/social' into feat/infra-identity
+9cc5db1	2026-12-01	tuandq2056	b0ec77b d2f30d4	Merge remote-tracking branch 'origin/fe/design-w13,14' into feat/infra-identity
+d2f30d4	2026-12-01	Nala	0cf818c	test(web): verify chat reconnect and document frontend coverage
+0cf818c	2026-12-01	Nala	6e92088	feat(web): add text composer and unread conversation controls
+6e92088	2026-12-01	Nala	afa1db7	feat(web): implement realtime chat protocol and mock transport
+afa1db7	2026-12-01	Nala	e22613f	feat(web): add read-state and unread-summary APIs
+e22613f	2026-12-01	Nala	bf2a6e0	chore(repo): ignore local tooling and Python caches
+b0ec77b	2026-12-01	tuandq2056	8e31a6d	feat(identity,infra,e2e): add hexagonal adapters, wire full stack, and enable REST+WS E2E
+bf2a6e0	2026-12-01	Nala	8b3ae1d	test(web): verify friend workflows and document contract coverage
+8b3ae1d	2026-12-01	Nala	c6a192a	feat(web): add friend discovery and invitation management
+c6a192a	2026-12-01	Nala	d419c98	feat(web): add social API client and error handling
+d419c98	2026-12-01	Nala	8f41ea5	test(contract): add coherent social mock examples
+a3d40bc	2026-12-01	hsrassiw	cd1e409	test(social): check both friend lists and re-friending (#11)
+cd1e409	2026-12-01	hsrassiw	d1e727b	feat(social): list friends and remove a friendship (#11)
+d1e727b	2026-12-01	hsrassiw	5bf8ba0	feat(social): internal permission check for Chat (#15)
+8e31a6d	2026-12-01	tuandq2056	8bb5995	fix(ci): skip bare ruff/pytest on compose-tested services/social and services/chat
+8bb5995	2026-12-01	tuandq2056	b00cd81 2d71e0f	Merge branch 'services/chat' into feat/infra-identity
+b00cd81	2026-12-01	tuandq2056	8644959 5bf8ba0	Merge branch 'services/social' into feat/infra-identity
+5bf8ba0	2026-12-01	hsrassiw	75951ff	feat(social): open one direct conversation per pair of friends (#12)
+75951ff	2026-12-01	hsrassiw	c000a44	feat(social): list friend requests with cursor pagination (#10)
+c000a44	2026-12-01	hsrassiw	3b1d2d8	feat(social): accept, decline and cancel friend requests (#10)
+3b1d2d8	2026-12-01	hsrassiw	377eded	feat(social): send friend requests (#10)
+377eded	2026-12-01	hsrassiw	da9181b	docs(social): add Social service README
+da9181b	2026-12-01	hsrassiw	2e9b260	test(social): add acceptance tests for friend requests, direct chat and permissions
+2e9b260	2026-12-01	hsrassiw	c4f83d4	ci(social): run Social tests on pull requests
+c4f83d4	2026-12-01	hsrassiw	f741010	refactor(social): split chained calls into separate lines
+f741010	2026-12-01	hsrassiw	55ff53c	test(social): add fake Identity and skeleton tests
+2d71e0f	2026-12-01	longlt-123	b52f551	feat(chat): add message pagination API and update routing for messages and read state
+b52f551	2026-12-01	longlt-123	c216b81	feat(chat): implement read state tracking with API endpoints and database migration
+55ff53c	2026-12-01	hsrassiw	b236018	build(social): add Compose stack and Nginx gateway
+b236018	2026-12-01	hsrassiw	0b5b79e	feat(social): add app entry point and endpoint stubs
+c216b81	2026-12-01	longlt-123	74d026c	feat(chat): implement database migrations with Alembic and refactor error handling
+0b5b79e	2026-12-01	hsrassiw	21fff6e	feat(social): verify tokens and look up users in Identity
+21fff6e	2026-12-01	hsrassiw	20de65f	feat(social): add domain models and PostgreSQL schema
+8644959	2026-12-01	tuandq2056	5c8ff05 74d026c	Merge branch 'services/chat' into main
+5c8ff05	2026-12-01	tuandq2056	1a533db 20de65f	Merge branch 'services/social' into main
+1a533db	2026-12-01	tuandq2056	6876b05 92a1cbd	Merge branch 'feat/infra-identity' (includes fe/design-w13,14) into main
+92a1cbd	2026-12-01	tuandq2056	492d749	fix(apitest): check gateway healthz only since backend services are isolated inside Docker network
+492d749	2026-12-01	tuandq2056	d523213	fix(ci): run Trivy via pinned Docker image as non-blocking advisory scan
+d523213	2026-12-01	tuandq2056	625c284	ci: add GitHub Actions workflow for contracts, tests, security, and API checks
+625c284	2026-12-01	tuandq2056	2c7bcca	feat(security): add Gitleaks and Trivy configuration for CI security gates
+2c7bcca	2026-12-01	tuandq2056	de141f3	feat(apitest): add Docker Compose and Newman integration runner script
+de141f3	2026-12-01	tuandq2056	eaa6fd4	feat(apitest): add Postman collection and environment for Identity API tests
+eaa6fd4	2026-12-01	tuandq2056	f68c370	feat(arch): add domain purity AST checker for Hexagonal services
+f68c370	2026-12-01	tuandq2056	504fa05	fix(identity): clean up duplicate fixture and unused import in tests
+504fa05	2026-12-01	tuandq2056	12337f7	feat(identity): add idempotent seed script for Week 13 demo accounts
+12337f7	2026-12-01	tuandq2056	486f893	feat(contracts): add shared schema checker and quote YAML flow scalar
+486f893	2026-12-01	Nala	8dd079b	feat(chat): scaffold service health endpoint and database setup
+8dd079b	2026-12-01	Nala	77b5cbb	feat(social): scaffold service health endpoint and database setup
+77b5cbb	2026-12-01	Nala	87e8577	feat(identity): add account authentication and user lookup service
+87e8577	2026-12-01	Nala	60c95d9	chore(repo): ignore Python caches and local runtime files
+20de65f	2026-12-01	hsrassiw	6876b05	build(social): add Python requirements and Dockerfile
+74d026c	2026-12-01	longlt-123	aa3736c	feat(chat): enhance WebSocket error handling and update documentation for connection closure codes
+aa3736c	2026-12-01	longlt-123	6876b05	feat(chat): acknowledge idempotent messages after PostgreSQL commit
+60c95d9	2026-12-01	Nala	8f41ea5	feat(infra): add Docker Compose stack and Nginx API gateway
+8f41ea5	2026-12-01	Nala	9c17184	style(web): simplify login panel heading
+9c17184	2026-11-30	Nala	7ac4809	docs(web): make setup commands runnable from repository root
+6876b05	2026-11-30	longlt-123	f1b4f5c	chore: create services folder
+f1b4f5c	2026-11-30	longlt-123	8ab7acc	docs: update week 12 report
+7ac4809	2026-11-30	Nala	7b4b3db	test(web): cover Prism auth flows and document local setup
+7b4b3db	2026-11-30	Nala	9a07822	feat(web): add Telegram-style auth and conversation screens
+9a07822	2026-11-30	Nala	4b09098	feat(web): add token authentication and session recovery
+4b09098	2026-11-30	Nala	7cf3258	build(web): scaffold React TypeScript and Vite app
+7cf3258	2026-11-30	Nala	8ab7acc	test(contract): add coherent Prism identity and chat examples
+8ab7acc	2026-11-25	Đinh Quang Tuân	82ed140	Refactor API terminology in README.md
+82ed140	2026-11-25	Đinh Quang Tuân	b372553 b81bb0b	Merge pull request #27 from tuandq2056/docs/design-review-w12
+b81bb0b	2026-11-25	hsrassiw	b818189	docs(report): fix screenshot count in progress report
+b818189	2026-11-25	hsrassiw	dc39062	docs(report): add week 12 report, brief, progress and slides
+dc39062	2026-11-25	hsrassiw	2e68766	docs(demo): add demo script, Swagger page and screenshots
+2e68766	2026-11-25	hsrassiw	b372553	feat(contracts): add AsyncAPI, examples and Prism mock server
+b372553	2026-11-25	tuandq2056	2717075	fix(contracts): declare 503 SOCIAL_UNAVAILABLE/CHAT_UNAVAILABLE across all Chat endpoints
+2717075	2026-11-24	tuandq2056	82fc777	feat(contracts): add OpenAPI 3.1 specification for WebChat services
+82fc777	2026-11-24	tuandq2056		Initial commit

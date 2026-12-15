@@ -1,0 +1,28 @@
+﻿Name                                            Stmts   Miss  Cover   Missing
+-----------------------------------------------------------------------------
+app\__init__.py                                     0      0   100%
+app\adapters\__init__.py                            0      0   100%
+app\adapters\client.py                             77      0   100%
+app\adapters\inbound\__init__.py                    0      0   100%
+app\adapters\inbound\http_adapter.py              112     33    71%   90-102, 104-105, 119-138, 164, 185, 200, 235, 244-254, 275-283, 290-301, 365, 380, 395
+app\adapters\outbound\__init__.py                   0      0   100%
+app\adapters\outbound\google_oauth_adapter.py      68      0   100%
+app\adapters\outbound\postgres_repository.py      157      9    94%   269, 326-327, 402-407
+app\adapters\outbound\redis_adapter.py            149      0   100%
+app\adapters\outbound\security_adapter.py          27      0   100%
+app\application\__init__.py                         0      0   100%
+app\application\use_cases.py                      273     24    91%   177, 180-187, 218-219, 246, 253-257, 284-296, 439, 471, 520, 547, 564
+app\config.py                                      43      0   100%
+app\db.py                                          11      0   100%
+app\deps.py                                        87      1    99%   236
+app\domain\__init__.py                              0      0   100%
+app\domain\models.py                               51      0   100%
+app\domain\ports.py                                14      0   100%
+app\domain\security.py                             81      0   100%
+app\domain\validation.py                           26      0   100%
+app\main.py                                       153      3    98%   53, 153, 155
+app\models.py                                      47      0   100%
+app\routes.py                                       2      0   100%
+app\schemas.py                                     90      1    99%   13
+-----------------------------------------------------------------------------
+TOTAL                                            1468     71    95%

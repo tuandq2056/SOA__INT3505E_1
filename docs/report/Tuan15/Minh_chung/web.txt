@@ -1,0 +1,21 @@
+﻿
+> webchat-web@0.1.0 test
+> vitest run --reporter=dot
+
+
+ RUN  v5.1.2 D:/SOA__INT3505E_1/webchat/web
+
+npm.cmd : Not implemented: HTMLMediaElement's pause() method
+At line:2 char:105
++ ... t/web; $env:NO_COLOR='1'; npm.cmd test -- --reporter=dot 2>&1 | Out-F ...
++                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Not implemented... pause() method:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+·································································································································································
+
+ Test Files  14 passed (14)
+      Tests  161 passed (161)
+   Start at  22:49:45
+   Duration  10.29s (environment 83%, import 10%, tests 4%, transform 3%)
+

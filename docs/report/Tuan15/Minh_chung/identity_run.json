@@ -1,0 +1,138 @@
+{
+  "commit": "fe3c092d8c388cf058d30ffddce92a675b50be5f",
+  "date": "2026-12-15 22:50:53 +0700",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "mode": "ASGITransport, SQLite, no Redis",
+  "workload": "GET /api/v2/users/me, 1 warmup/user, 10s/level, closed loop, nearest rank",
+  "checks": [
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me",
+      "status": 401,
+      "result": "UNAUTHENTICATED",
+      "headers": {
+        "x-request-id": "3169ebec-dffb-45b6-b825-bccdf1d8935a"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/me",
+      "status": 200,
+      "result": {
+        "id": "252517b6-ec4e-4ea5-95fc-e0752b62ae80",
+        "username": "demo_09"
+      },
+      "headers": {
+        "deprecation": "true",
+        "link": "</api/v2/users/me>; rel=\"successor-version\"",
+        "sunset": "Wed, 01 Jul 2026 00:00:00 GMT",
+        "x-request-id": "dd175947-4161-4ac5-9acd-bb4ae394362f"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me",
+      "status": 200,
+      "result": {
+        "id": "252517b6-ec4e-4ea5-95fc-e0752b62ae80",
+        "username": "demo_09",
+        "display_name": "demo_09",
+        "auth_provider": "local",
+        "created_at": "2026-12-15T15:50:56Z"
+      },
+      "headers": {
+        "x-request-id": "471c929d-e804-4790-9c08-7d94158b7cef"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/users/me",
+      "status": 422,
+      "result": "VALIDATION_ERROR",
+      "headers": {
+        "x-request-id": "5a75e9fb-542f-4f75-8853-afd001efd312"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/users/me",
+      "status": 200,
+      "result": {
+        "id": "252517b6-ec4e-4ea5-95fc-e0752b62ae80",
+        "username": "demo_09",
+        "display_name": "An",
+        "auth_provider": "local",
+        "created_at": "2026-12-15T15:50:56Z"
+      },
+      "headers": {
+        "x-request-id": "b1d7f911-b77a-4095-b7e4-98b5a8eab2b7"
+      }
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/api/v2/users/me",
+      "status": 405,
+      "result": "VALIDATION_ERROR",
+      "headers": {
+        "allow": "GET, PATCH",
+        "x-request-id": "74d94a74-8605-440d-94ba-1793ac2580eb"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "status": 204,
+      "result": {},
+      "headers": {
+        "x-request-id": "381f63db-3026-4f7c-89a4-625b30e3398e"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me",
+      "status": 401,
+      "result": "UNAUTHENTICATED",
+      "headers": {
+        "x-request-id": "47056ff8-e9d1-4a55-a4ee-dc17c31a967f"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/users/me",
+      "status": 200,
+      "result": {
+        "id": "da3bec2c-9f3c-4f75-a40e-4ec171bc5658",
+        "username": "demo_00",
+        "display_name": "demo_00",
+        "auth_provider": "local",
+        "created_at": "2026-12-15T15:50:54Z"
+      },
+      "headers": {
+        "x-request-id": "e5a00cc0-3fc6-4831-bf5e-b8c14b8792b4"
+      }
+    }
+  ],
+  "metrics": [
+    {
+      "vu": 1,
+      "seconds": 10.0022,
+      "requests": 1964,
+      "errors": 0,
+      "rps": 196.36,
+      "p50_ms": 4.623,
+      "p95_ms": 8.305,
+      "p99_ms": 9.815
+    },
+    {
+      "vu": 10,
+      "seconds": 10.0085,
+      "requests": 2629,
+      "errors": 0,
+      "rps": 262.68,
+      "p50_ms": 34.67,
+      "p95_ms": 61.141,
+      "p99_ms": 91.305
+    }
+  ]
+}
