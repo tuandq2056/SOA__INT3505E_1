@@ -132,7 +132,7 @@ class WsClient {
 }
 
 async function seedUsersAndConversations(tag) {
-  const password = "password123";
+  const password = "LoadPass123!";
   const hubCreds = { username: `bench_hub_${tag}`, password };
   const hubReg = await apiCall(null, "POST", "/api/v1/auth/register", {
     body: hubCreds,

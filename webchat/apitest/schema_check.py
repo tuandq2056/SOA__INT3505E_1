@@ -196,7 +196,7 @@ def main() -> int:
     assert body["request_id"] == rid, f"body request_id={body['request_id']} != {rid}"
 
     # 2. Identity register, login, lookup, refresh rotation, logout & revoke
-    u1 = {"username": f"sch_a_{tag}", "password": "password123"}
+    u1 = {"username": f"sch_a_{tag}", "password": "SchemaPass123!"}
     s1, _, p1 = request_json("POST", "/api/v1/auth/register", body=u1)
     assert_schema("register", s1, 201, p1, "PublicUser", schemas)
 

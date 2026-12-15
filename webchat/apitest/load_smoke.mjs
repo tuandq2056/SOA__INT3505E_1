@@ -107,7 +107,7 @@ async function verifyContainerizedWeb() {
 }
 
 async function runIdentitySessionFlow(idx, tag) {
-  const creds = { username: `load_id_${tag}_${idx}`, password: "password123" };
+  const creds = { username: `load_id_${tag}_${idx}`, password: "LoadPass123!" };
 
   const reg = await rest("POST", "/api/v1/auth/register", { body: creds, expectedStatus: [201] });
   assert.equal(reg.status, 201);

@@ -103,9 +103,9 @@ async function authAndSubscribe(token, roomId) {
 async function main() {
   const tag = randomUUID().replaceAll("-", "").slice(0, 16);
   const users = {
-    a: { username: `e2e_a_${tag}`, password: "password123" },
-    b: { username: `e2e_b_${tag}`, password: "password123" },
-    c: { username: `e2e_c_${tag}`, password: "password123" },
+    a: { username: `e2e_a_${tag}`, password: "E2eChatPass123!" },
+    b: { username: `e2e_b_${tag}`, password: "E2eChatPass123!" },
+    c: { username: `e2e_c_${tag}`, password: "E2eChatPass123!" },
   };
 
   console.log(`=== E2E Flow against ${BASE_URL} ===`);

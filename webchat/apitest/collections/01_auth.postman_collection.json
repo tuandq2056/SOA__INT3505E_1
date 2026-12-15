@@ -198,7 +198,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"username\": \"BINH\",\n  \"password\": \"password123\"\n}",
+          "raw": "{\n  \"username\": \"BINH\",\n  \"password\": \"Password123!\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -251,7 +251,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"username\": \"a!\",\n  \"password\": \"password123\"\n}",
+          "raw": "{\n  \"username\": \"a!\",\n  \"password\": \"Password123!\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -655,20 +655,33 @@
       "response": []
     },
     {
-      "name": "01.14 - Google Auth Start (501 Disabled)",
+      "name": "01.14 - Google Auth Start (302 Enabled or 501 Disabled)",
+      "protocolProfileBehavior": {
+        "followRedirects": false
+      },
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"Status code is 501 Not Implemented\", function () {",
-              "    pm.response.to.have.status(501);",
+              "pm.test(\"Status code is 302 (enabled) or 501 (disabled)\", function () {",
+              "    pm.expect([302, 501]).to.include(pm.response.code);",
               "});",
-              "pm.test(\"Error code is GOOGLE_DISABLED\", function () {",
-              "    var jsonData = pm.response.json();",
-              "    pm.expect(jsonData.error.code).to.eql(\"GOOGLE_DISABLED\");",
-              "});"
+              "if (pm.response.code === 302) {",
+              "    pm.test(\"302 redirects to Google OAuth with PKCE and wc_google_flow cookie\", function () {",
+              "        const loc = pm.response.headers.get(\"Location\") || \"\";",
+              "        pm.expect(loc).to.include(\"https://accounts.google.com/o/oauth2/v2/auth\");",
+              "        pm.expect(loc).to.include(\"code_challenge_method=S256\");",
+              "        const sc = pm.response.headers.get(\"Set-Cookie\") || \"\";",
+              "        pm.expect(sc).to.include(\"wc_google_flow=\");",
+              "    });",
+              "} else {",
+              "    pm.test(\"Error code is GOOGLE_DISABLED\", function () {",
+              "        var jsonData = pm.response.json();",
+              "        pm.expect(jsonData.error.code).to.eql(\"GOOGLE_DISABLED\");",
+              "    });",
+              "}"
             ]
           }
         }
@@ -693,19 +706,20 @@
       "response": []
     },
     {
-      "name": "01.15 - Google Auth Exchange (501 Disabled)",
+      "name": "01.15 - Google Auth Exchange (400 No Cookie or 501 Disabled)",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"Status code is 501 Not Implemented\", function () {",
-              "    pm.response.to.have.status(501);",
+              "pm.test(\"Status code is 400 (enabled without cookie) or 501 (disabled)\", function () {",
+              "    pm.expect([400, 501]).to.include(pm.response.code);",
               "});",
-              "pm.test(\"Error code is GOOGLE_DISABLED\", function () {",
+              "pm.test(\"Error code matches state\", function () {",
               "    var jsonData = pm.response.json();",
-              "    pm.expect(jsonData.error.code).to.eql(\"GOOGLE_DISABLED\");",
+              "    var expected = pm.response.code === 400 ? \"OAUTH_STATE_INVALID\" : \"GOOGLE_DISABLED\";",
+              "    pm.expect(jsonData.error.code).to.eql(expected);",
               "});"
             ]
           }
@@ -754,7 +768,7 @@
             "exec": [
               "var ts = Date.now().toString(36).slice(-5);",
               "pm.environment.set(\"rt_username\", \"rt_newman_\" + ts);",
-              "pm.environment.set(\"rt_password\", \"example123\");"
+              "pm.environment.set(\"rt_password\", \"Example123!\");"
             ]
           }
         },

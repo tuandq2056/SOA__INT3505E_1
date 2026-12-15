@@ -503,6 +503,11 @@ def _build_steps(mode: str, py: str, gw_port: str, web_port: str) -> list[StepSp
                 suite="webchat/apitest/chaos_redis_outbox.sh",
                 cmd=f"BASE_URL={base_url} bash webchat/apitest/chaos_redis_outbox.sh",
             ),
+            StepSpec(
+                name="Google OAuth & Azure TTS Live Probe",
+                suite="webchat/apitest/live_google_azure_probe.mjs",
+                cmd=f"BASE_URL={base_url} WEB_URL=http://127.0.0.1:{web_port} node webchat/apitest/live_google_azure_probe.mjs",
+            ),
         ]
 
     if mode == "e2e":
