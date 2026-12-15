@@ -49,7 +49,7 @@ paths:
             examples:
               long:
                 summary: Long registers
-                value: { username: long, password: example123, display_name: Long }
+                value: { username: long, password: Example123!, display_name: Long }
       responses:
         '201':
           description: Created
@@ -1737,6 +1737,8 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+          pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\s\u0000-\u001f\u007f-\u009f])[^\s\u0000-\u001f\u007f-\u009f]{8,128}$'
+          description: 8–128 characters, no whitespace/NUL, must include uppercase, lowercase, digit, and special character.
         display_name:
           type: [string, "null"]
           minLength: 1

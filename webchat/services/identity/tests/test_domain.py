@@ -33,16 +33,34 @@ def test_normalize_username_rejects_invalid(bad_username: str) -> None:
     assert exc.value.status_code == 422
 
 
-def test_validate_password_preserves_whitespace_and_counts_code_points() -> None:
-    pwd = "  mật khẩu 123  "
+def test_validate_password_accepts_strong_policy() -> None:
+    pwd = "Strong_Pass1!"
     assert validate_password(pwd) == pwd
+    assert validate_password("Aa1!😀aaa") == "Aa1!😀aaa"
 
 
-def test_validate_password_rejects_short_or_long() -> None:
-    with pytest.raises(DomainError):
-        validate_password("1234567")
-    with pytest.raises(DomainError):
-        validate_password("x" * 129)
+@pytest.mark.parametrize(
+    "bad_password",
+    [
+        "Ab1!abc",  # too short (7)
+        "Aa1!" + ("x" * 125),  # too long (129)
+        "Abcd 123!",  # contains ASCII space
+        "Abcd\t123!",  # contains tab
+        "Abcd\n123!",  # contains newline
+        "Abcd\x00123!",  # contains NUL
+        "Abcd\u00a0123!",  # contains NBSP
+        "abcd1234!",  # missing uppercase
+        "ABCD1234!",  # missing lowercase
+        "Abcdefgh!",  # missing digit
+        "Abcd1234",  # missing special character
+    ],
+)
+def test_validate_password_rejects_invalid_policy(bad_password: str) -> None:
+    with pytest.raises(DomainError) as exc:
+        validate_password(bad_password)
+    assert exc.value.code == "VALIDATION_ERROR"
+    assert exc.value.status_code == 422
+    assert exc.value.fields[0].field == "password"
 
 
 def test_password_hash_and_verify() -> None:

@@ -18,7 +18,7 @@ def normalize_username(username: str) -> str:
 
 
 def validate_password(password: str) -> str:
-    """Validate password length in Unicode code points while preserving whitespace."""
+    """Validate registration password (8..128 chars, no spaces/ctrl, upper+lower+digit+special)."""
     length = len(password)
     if length < 8 or length > 128:
         raise DomainError(
@@ -26,6 +26,25 @@ def validate_password(password: str) -> str:
             message="Dữ liệu không hợp lệ.",
             status_code=422,
             fields=[ErrorFieldDetail(field="password", reason="invalid_length")],
+        )
+    has_forbidden_char = any(
+        ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F
+        for ch in password
+    )
+    has_lower = any("a" <= ch <= "z" for ch in password)
+    has_upper = any("A" <= ch <= "Z" for ch in password)
+    has_digit = any("0" <= ch <= "9" for ch in password)
+    has_special = any(
+        not ("a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9")
+        and not (ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F)
+        for ch in password
+    )
+    if has_forbidden_char or not (has_lower and has_upper and has_digit and has_special):
+        raise DomainError(
+            code="VALIDATION_ERROR",
+            message="Dữ liệu không hợp lệ.",
+            status_code=422,
+            fields=[ErrorFieldDetail(field="password", reason="invalid_format")],
         )
     return password
 

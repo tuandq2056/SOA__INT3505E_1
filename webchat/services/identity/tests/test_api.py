@@ -12,6 +12,7 @@ the full async tests.
 import uuid
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -72,7 +73,7 @@ async def test_healthz(client) -> None:
 async def test_register_login_me_and_lookup_flow(client) -> None:
     reg = await client.post(
         "/api/v1/auth/register",
-        json={"username": "Long_01", "password": "example123"},
+        json={"username": "Long_01", "password": "Example123!"},
     )
     assert reg.status_code == 201
     user_data = reg.json()
@@ -82,7 +83,7 @@ async def test_register_login_me_and_lookup_flow(client) -> None:
     # Case-insensitive collision
     dup = await client.post(
         "/api/v1/auth/register",
-        json={"username": "long_01", "password": "example123"},
+        json={"username": "long_01", "password": "Example123!"},
     )
     assert dup.status_code == 409
     assert dup.json()["error"]["code"] == "USERNAME_TAKEN"
@@ -91,7 +92,7 @@ async def test_register_login_me_and_lookup_flow(client) -> None:
     # Login
     login_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "long_01", "password": "example123"},
+        json={"username": "long_01", "password": "Example123!"},
     )
     assert login_res.status_code == 200
     token_data = login_res.json()
@@ -143,13 +144,13 @@ async def test_google_endpoints_return_501_when_disabled(client) -> None:
 async def test_internal_get_user_enforces_service_token_audience(client) -> None:
     reg = await client.post(
         "/api/v1/auth/register",
-        json={"username": "lam", "password": "example456"},
+        json={"username": "lam", "password": "Example456!"},
     )
     user_id = reg.json()["id"]
 
     login_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "lam", "password": "example456"},
+        json={"username": "lam", "password": "Example456!"},
     )
     browser_token = login_res.json()["access_token"]
 
@@ -226,12 +227,12 @@ async def test_refresh_token_rotation_reuse_detection_and_logout_revoke(client, 
 
     await client.post(
         "/api/v1/auth/register",
-        json={"username": "refresh_user", "password": "password123"},
+        json={"username": "refresh_user", "password": "Password123!"},
     )
 
     login1 = await client.post(
         "/api/v1/auth/login",
-        json={"username": "refresh_user", "password": "password123"},
+        json={"username": "refresh_user", "password": "Password123!"},
     )
     assert login1.status_code == 200
     body1 = login1.json()
@@ -264,7 +265,7 @@ async def test_refresh_token_rotation_reuse_detection_and_logout_revoke(client, 
     assert rt2_after_reuse.status_code == 401
 
     # Two concurrent sessions: logout revokes one family, revoke_all revokes remaining sessions
-    creds = {"username": "refresh_user", "password": "password123"}
+    creds = {"username": "refresh_user", "password": "Password123!"}
     s_a = (await client.post("/api/v1/auth/login", json=creds)).json()
     s_b = (await client.post("/api/v1/auth/login", json=creds)).json()
 
@@ -503,7 +504,7 @@ async def test_database_error_returns_503_identity_unavailable(tmp_path: Path):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             res = await ac.post(
                 "/api/v1/auth/login",
-                json={"username": "someone", "password": "password123"},
+                json={"username": "someone", "password": "Password123!"},
             )
     assert res.status_code == 503
     body = res.json()
@@ -518,12 +519,12 @@ async def test_v1_deprecation_headers_v2_profile_and_operability_endpoints(
     # Register + login local user
     reg = await client.post(
         "/api/v1/auth/register",
-        json={"username": "lifecycle_user", "password": "password123"},
+        json={"username": "lifecycle_user", "password": "Password123!"},
     )
     assert reg.status_code == 201
     login = await client.post(
         "/api/v1/auth/login",
-        json={"username": "lifecycle_user", "password": "password123"},
+        json={"username": "lifecycle_user", "password": "Password123!"},
     )
     tok = login.json()["access_token"]
 
@@ -568,7 +569,7 @@ async def test_register_display_name_patch_v2_and_google_display_name(
         "/api/v1/auth/register",
         json={
             "username": "alpha_user",
-            "password": "password123",
+            "password": "Password123!",
             "display_name": "  Nguyễn Tuấn  ",
         },
     )
@@ -577,26 +578,26 @@ async def test_register_display_name_patch_v2_and_google_display_name(
 
     reg2 = await client.post(
         "/api/v1/auth/register",
-        json={"username": "beta_user", "password": "password123"},
+        json={"username": "beta_user", "password": "Password123!"},
     )
     assert reg2.status_code == 201
 
     bad_reg = await client.post(
         "/api/v1/auth/register",
-        json={"username": "gamma_user", "password": "password123", "display_name": "   "},
+        json={"username": "gamma_user", "password": "Password123!", "display_name": "   "},
     )
     assert bad_reg.status_code == 422
 
     tok1 = (
         await client.post(
             "/api/v1/auth/login",
-            json={"username": "alpha_user", "password": "password123"},
+            json={"username": "alpha_user", "password": "Password123!"},
         )
     ).json()["access_token"]
     tok2 = (
         await client.post(
             "/api/v1/auth/login",
-            json={"username": "beta_user", "password": "password123"},
+            json={"username": "beta_user", "password": "Password123!"},
         )
     ).json()["access_token"]
 
@@ -717,3 +718,41 @@ async def test_google_oauth_preserves_duplicate_display_name_with_unique_tag(
     assert sessions[1].user.display_name == "Nguyễn Tuấn"
     await engine.dispose()
 
+
+def test_get_settings_google_defaults_dev_and_prod(monkeypatch) -> None:
+    from app.config import get_settings
+
+    for key in ("IDENTITY_ENV", "ENV", "GOOGLE_REDIRECT_URI", "GOOGLE_COOKIE_SECURE"):
+        monkeypatch.delenv(key, raising=False)
+
+    dev_settings = get_settings()
+    assert dev_settings.google_redirect_uri == "http://127.0.0.1:5173/auth/google/callback"
+    assert dev_settings.google_cookie_secure is False
+
+    monkeypatch.setenv("IDENTITY_ENV", "production")
+    prod_settings = get_settings()
+    assert prod_settings.google_cookie_secure is True
+
+    monkeypatch.setenv("GOOGLE_COOKIE_SECURE", "false")
+    assert get_settings().google_cookie_secure is False
+
+
+@pytest.mark.parametrize(
+    "bad_password",
+    [
+        "Strong 1!",  # space not allowed
+        "strong123!",  # missing uppercase
+        "STRONG123!",  # missing lowercase
+        "StrongPass!",  # missing digit
+        "Strong1234",  # missing special character
+    ],
+)
+async def test_register_rejects_weak_or_whitespace_password(client, bad_password: str) -> None:
+    res = await client.post(
+        "/api/v1/auth/register",
+        json={"username": "pw_policy_user", "password": bad_password},
+    )
+    assert res.status_code == 422
+    body = res.json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert any(f["field"] == "password" for f in body["error"]["fields"])

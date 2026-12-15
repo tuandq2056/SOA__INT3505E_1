@@ -80,6 +80,13 @@ export function AuthPage() {
     const passwordLength = [...password].length;
     if (!passwordLength) nextErrors.password = 'Vui lòng nhập mật khẩu.';
     else if (passwordLength > 128 || (isRegister && passwordLength < 8)) nextErrors.password = isRegister ? 'Mật khẩu cần có 8–128 ký tự.' : 'Mật khẩu tối đa 128 ký tự.';
+    else if (isRegister && /[\s\u0000-\u001f\u007f-\u009f]/.test(password)) nextErrors.password = 'Mật khẩu không được chứa khoảng trắng.';
+    else if (
+      isRegister
+      && (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9\s\u0000-\u001f\u007f-\u009f]/.test(password))
+    ) {
+      nextErrors.password = 'Mật khẩu phải gồm chữ hoa, chữ thường, số và ký tự đặc biệt.';
+    }
     if (isRegister && confirmation !== password) nextErrors.confirmation = 'Mật khẩu nhập lại chưa khớp.';
     setErrors(nextErrors); setError('');
     if (Object.keys(nextErrors).length) {
@@ -100,7 +107,7 @@ export function AuthPage() {
         for (const field of cause.fields) {
           if (field.field === 'username') fieldErrors.username = 'Vui lòng kiểm tra lại tên đăng nhập.';
           if (field.field === 'display_name') fieldErrors.display_name = 'Tên hiển thị không hợp lệ (1–64 ký tự).';
-          if (field.field === 'password') fieldErrors.password = 'Vui lòng kiểm tra lại mật khẩu.';
+          if (field.field === 'password') fieldErrors.password = 'Mật khẩu cần 8–128 ký tự, không khoảng trắng; gồm chữ hoa, chữ thường, số và ký tự đặc biệt.';
         }
         setErrors(fieldErrors);
       }
@@ -137,8 +144,8 @@ export function AuthPage() {
             </div>}
             <div className="form-field">
               <label htmlFor="password">Mật khẩu</label>
-              <div className={`input-wrap ${errors.password ? 'input-invalid' : ''}`}><Icon name="lock" size={20} /><input ref={passwordRef} id="password" name="password" type={showPassword ? 'text' : 'password'} placeholder={isRegister ? 'Tạo mật khẩu (ít nhất 8 ký tự)' : 'Nhập mật khẩu'} autoComplete={isRegister ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} disabled={busy} aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : undefined} /><button type="button" className="icon-button password-toggle" aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)} disabled={busy}><Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} /></button></div>
-              {errors.password && <p id="password-error" className="field-error">{errors.password}</p>}
+              <div className={`input-wrap ${errors.password ? 'input-invalid' : ''}`}><Icon name="lock" size={20} /><input ref={passwordRef} id="password" name="password" type={showPassword ? 'text' : 'password'} placeholder={isRegister ? 'Tạo mật khẩu mạnh (8–128 ký tự)' : 'Nhập mật khẩu'} autoComplete={isRegister ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} disabled={busy} aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : isRegister ? 'password-hint' : undefined} /><button type="button" className="icon-button password-toggle" aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)} disabled={busy}><Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} /></button></div>
+              {errors.password ? <p id="password-error" className="field-error">{errors.password}</p> : isRegister && <p id="password-hint" className="field-hint">8–128 ký tự, không khoảng trắng; gồm chữ hoa, chữ thường, số và ký tự đặc biệt.</p>}
             </div>
             {isRegister && <div className="form-field"><label htmlFor="confirmation">Nhập lại mật khẩu</label><div className={`input-wrap ${errors.confirmation ? 'input-invalid' : ''}`}><Icon name="lock" size={20} /><input ref={confirmationRef} id="confirmation" name="confirmation" type={showPassword ? 'text' : 'password'} placeholder="Nhập lại mật khẩu của bạn" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} aria-invalid={!!errors.confirmation} aria-describedby={errors.confirmation ? 'confirmation-error' : undefined} /></div>{errors.confirmation && <p id="confirmation-error" className="field-error">{errors.confirmation}</p>}</div>}
             <button className="primary-button auth-submit" type="submit" disabled={anyBusy}>{busy ? <><span className="spinner" />{isRegister ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…'}</> : isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}</button>

@@ -113,7 +113,7 @@ async def test_concurrent_register_case_collision_50x(hardcore_client) -> None:
 
     responses = await asyncio.gather(
         *[
-            ac.post("/api/v1/auth/register", json={"username": name, "password": "password123"})
+            ac.post("/api/v1/auth/register", json={"username": name, "password": "Password123!"})
             for name in variants
         ]
     )
@@ -139,11 +139,11 @@ async def test_concurrent_refresh_rotation_race_20x(hardcore_client) -> None:
     ac, settings, _ = hardcore_client
     await ac.post(
         "/api/v1/auth/register",
-        json={"username": "race_refresh", "password": "password123"},
+        json={"username": "race_refresh", "password": "Password123!"},
     )
     login = await ac.post(
         "/api/v1/auth/login",
-        json={"username": "race_refresh", "password": "password123"},
+        json={"username": "race_refresh", "password": "Password123!"},
     )
     rt = login.json()["refresh_token"]
 
@@ -246,16 +246,21 @@ async def test_negative_boundary_and_malformed_fuzz_storm(hardcore_client) -> No
 
     bad_register_payloads: list[object] = [
         {},
-        {"username": "ab", "password": "password123"},
-        {"username": "a" * 33, "password": "password123"},
-        {"username": "bad-dash", "password": "password123"},
-        {"username": "tuấn_việt", "password": "password123"},
-        {"username": "user\x00null", "password": "password123"},
+        {"username": "ab", "password": "Password123!"},
+        {"username": "a" * 33, "password": "Password123!"},
+        {"username": "bad-dash", "password": "Password123!"},
+        {"username": "tuấn_việt", "password": "Password123!"},
+        {"username": "user\x00null", "password": "Password123!"},
         {"username": "valid_user", "password": "😀" * 7},
         {"username": "valid_user", "password": "p" * 129},
-        {"username": 12345, "password": "password123"},
+        {"username": "valid_user", "password": "Pass word1!"},
+        {"username": "valid_user", "password": "password123!"},
+        {"username": "valid_user", "password": "PASSWORD123!"},
+        {"username": "valid_user", "password": "Password!@#"},
+        {"username": "valid_user", "password": "Password123"},
+        {"username": 12345, "password": "Password123!"},
         {"username": "valid_user", "password": ["list"]},
-        {"username": "valid_user", "password": "password123", "is_admin": True},
+        {"username": "valid_user", "password": "Password123!", "is_admin": True},
         [],
         "just-a-string",
     ]
@@ -283,14 +288,14 @@ async def test_negative_boundary_and_malformed_fuzz_storm(hardcore_client) -> No
     # Boundary lengths: 3-char & 32-char usernames, 8-astral-char & 128-char passwords succeed
     u_min = await ac.post(
         "/api/v1/auth/register",
-        json={"username": "u_3", "password": "😀" * 8},
+        json={"username": "u_3", "password": "Aa1!" + ("😀" * 4)},
     )
     assert u_min.status_code == 201
     assert set(u_min.json().keys()) == {"id", "username"}
 
     u_max = await ac.post(
         "/api/v1/auth/register",
-        json={"username": "x" * 32, "password": " " + ("p" * 126) + " "},
+        json={"username": "x" * 32, "password": "Aa1!" + ("p" * 124)},
     )
     assert u_max.status_code == 201
 
@@ -305,20 +310,20 @@ async def test_security_jwt_tampering_enumeration_and_header_injection(hardcore_
 
     reg = await ac.post(
         "/api/v1/auth/register",
-        json={"username": "sec_victim", "password": "  secret_pass  "},
+        json={"username": "sec_victim", "password": "Secret_Pass1!"},
     )
     victim_id = reg.json()["id"]
     await ac.post(
         "/api/v1/auth/register",
-        json={"username": "sec_attacker", "password": "password123"},
+        json={"username": "sec_attacker", "password": "Password123!"},
     )
     attacker_login = await ac.post(
         "/api/v1/auth/login",
-        json={"username": "sec_attacker", "password": "password123"},
+        json={"username": "sec_attacker", "password": "Password123!"},
     )
     victim_login = await ac.post(
         "/api/v1/auth/login",
-        json={"username": "sec_victim", "password": "  secret_pass  "},
+        json={"username": "sec_victim", "password": "Secret_Pass1!"},
     )
 
     # 1. Tampered signature, alg=none, wrong key, expired, missing sub, wrong aud
@@ -450,7 +455,7 @@ async def test_identity_integrity_and_anti_hijack_invariants(tmp_path: Path) -> 
             # 1. Local password user 'alice' must NEVER be hijacked by Google email 'alice@...'
             local_alice = await ac.post(
                 "/api/v1/auth/register",
-                json={"username": "alice", "password": "alice_local_password"},
+                json={"username": "alice", "password": "Alice_Local_Password1!"},
             )
             assert local_alice.status_code == 201
             local_alice_id = local_alice.json()["id"]

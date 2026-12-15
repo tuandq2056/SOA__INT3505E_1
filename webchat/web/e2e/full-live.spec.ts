@@ -43,7 +43,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
     const suffix = Date.now().toString().slice(-6);
     const userA = `ui_a_${suffix}`;
     const userB = `ui_b_${suffix}`;
-    const password = 'example123';
+    const password = 'Example123!';
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -209,7 +209,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
     const suffix = `${Date.now().toString().slice(-5)}_${Math.random().toString(36).slice(2, 5)}`;
     const userA = `ui_a_${suffix}`;
     const userB = `ui_b_${suffix}`;
-    const password = 'example123';
+    const password = 'Example123!';
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -353,7 +353,7 @@ test.describe('Full Live UI E2E (No Mock)', () => {
     const userB = `w15_b_${suffix}`;
     const userC = `w15_c_${suffix}`;
     const userD = `w15_d_${suffix}`;
-    const password = 'example123';
+    const password = 'Example123!';
 
     interface TtsSpokenEntry {
       text: string;

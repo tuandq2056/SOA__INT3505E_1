@@ -231,7 +231,7 @@ async def test_main_lifespan_redis_relay_and_error_handlers(tmp_path: Path) -> N
 
                 reg = await client.post(
                     "/api/v1/auth/register",
-                    json={"username": "relay_bob", "password": "password123"},
+                    json={"username": "relay_bob", "password": "Password123!"},
                 )
                 assert reg.status_code == 201
                 await asyncio.sleep(0.15)
@@ -391,11 +391,11 @@ async def test_identity_client_error_paths() -> None:
 
         client = IdentityClientAdapter(http, service_jwt_secret="s" * 32)
         with pytest.raises(IdentityClientError) as exc:
-            await client.register("alice", "password123")
+            await client.register("alice", "Password123!")
         assert exc.value.code == "HTTP_ERROR"
 
         for coro in (
-            client.login("alice", "password123"),
+            client.login("alice", "Password123!"),
             client.get_me("tok"),
             client.lookup_by_username("tok", "alice"),
             client.internal_get_user("u1"),

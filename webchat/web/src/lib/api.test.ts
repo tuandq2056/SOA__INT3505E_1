@@ -48,7 +48,7 @@ describe('API contract', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       request_id: 'request-42', error: { code: 'USERNAME_TAKEN', message: 'Arbitrary server wording', fields: [{ field: 'username', reason: 'taken' }] },
     }), { status: 409 })))
-    await expect(api.register({ username: 'long', password: 'example123' })).rejects.toMatchObject({
+    await expect(api.register({ username: 'long', password: 'Example123!' })).rejects.toMatchObject({
       code: 'USERNAME_TAKEN', status: 409, message: 'Tên đăng nhập đã được sử dụng. Hãy chọn tên khác.',
       requestId: 'request-42', fields: [{ field: 'username', reason: 'taken' }],
     })

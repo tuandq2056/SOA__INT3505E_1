@@ -83,12 +83,12 @@ async def test_idn1_and_idn2_use_cases_with_in_memory_adapter() -> None:
 
     # IDN1: Register + Login
     register = RegisterUserUseCase(repo, hasher)
-    created = await register.execute("Tuan_01", "secret1234", display_name="Tuấn Nguyễn")
+    created = await register.execute("Tuan_01", "Secret1234!", display_name="Tuấn Nguyễn")
     assert created.username == "tuan_01"
     assert created.display_name == "Tuấn Nguyễn"
 
     login = LoginUserUseCase(repo, hasher, tokens)
-    session = await login.execute("tuan_01", "secret1234")
+    session = await login.execute("tuan_01", "Secret1234!")
     assert session.token_type == "Bearer"
     assert session.user.id == created.id
 
@@ -160,10 +160,10 @@ async def test_client_adapter_plugs_into_identity_http_adapter(tmp_path: Path) -
                 service_jwt_secret=settings.service_jwt_secret,
             )
 
-            created = await adapter.register("Client_User", "password123")
+            created = await adapter.register("Client_User", "Password123!")
             assert created.username == "client_user"
 
-            auth = await adapter.login("client_user", "password123")
+            auth = await adapter.login("client_user", "Password123!")
             assert auth.user == created
 
             me = await adapter.get_me(auth.access_token)
