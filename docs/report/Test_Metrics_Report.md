@@ -46,19 +46,19 @@ Toàn bộ Unit Test của các service và Frontend đạt **0 fail**, kiểm t
 
 | Loại Test (Kịch bản thực nghiệm) | ① Latency Thành công `p50 / p95 / p99` | ① Latency Lỗi | ② Traffic (`RPS`, `Peak VUs`) | ③ Errors (`Data 4xx / Timeout / 5xx`) | ④ Saturation (`Peak CPU`, `RAM`, `Outbox pending`, `DB active`) |
 | --- | :---: | :---: | :---: | :---: | --- |
-| **Load** (`25 VUs`, `17.47s`) | **9.2 / 33.9 / 106.4 ms** | `0` fails (`-`) | **93.5 RPS** (`1,634` reqs, `25` VU) | **0.000%** (`0 / 0 / 0`) | `identity` CPU **22.7%** (`70M`), `chat` `21.7%` (`325M`), Outbox=`0`, DB=`0` |
-| **Stress** (`40→100→150 VUs`, `22.42s`) | **10.5 / 134.3 / 476.8 ms** | `0` fails (`-`) | **380.6 RPS** (`8,534` reqs, `150` VU) | **0.000%** (`0 / 0 / 0`) | `identity` CPU **69.4%** (`78M`), `chat` `67.9%` (`330M`), Outbox=`0`, DB=`0` |
-| **Spike** (`10→160→10 VUs`, `18.20s`) | **20.1 / 487.7 / 1199.7 ms** | `1` fail: **1515.3 ms** | **311.9 RPS** (`5,676` reqs, `160` VU) | **0.018%** (`0 / 0 / 1`) | `chat` CPU **94.9%** (`331M`), `identity` `73.3%` (`82M`), Outbox=`0`, DB=`0` |
-| **Soak** (`20 VUs`, `27.46s`) | **11.2 / 23.6 / 80.7 ms** | `0` fails (`-`) | **76.7 RPS** (`2,106` reqs, `20` VU) | **0.000%** (`0 / 0 / 0`) | `identity` CPU **35.4%** (`80M`), `chat` `17.1%` (`332M`), Outbox=`0`, DB=`0` |
-| **Breakpoint** (`20→260 VUs`, `22.48s`) | **17.2 / 469.4 / 770.0 ms** | `0` fails (`-`) | **428.2 RPS** (`9,627` reqs, `260` VU) | **0.000%** (`0 / 0 / 0`) | `chat` CPU **96.1%** (`336M`), `identity` **93.6%** (`85M`), Outbox=`0`, DB=`0` |
+| **Load** (`30 VUs`, `20.20s`) | **8.8 / 23.3 / 67.7 ms** | `0` fails (`-`) | **125.4 RPS** (`2,532` reqs, `30` VU) | **0.000%** (`0 / 0 / 0`) | `identity` CPU **28.9%** (`67.9M`), `chat` `21.6%` (`53.2M`), Outbox=`0`, DB=`1` |
+| **Stress** (`60→180→320→420 VUs`, `41.32s`) | **43.6 / 970.5 / 1511.0 ms** | `2` fails: **1508.2 ms** | **570.8 RPS** (đỉnh `629.9/s`, `23,585` reqs, `420` VU) | **0.008%** (`0 / 0 / 2`) | `chat` CPU **99.4%** (`70.3M`), `identity` `85.4%` (`84.3M`), Outbox=`0`, DB=`2` |
+| **Spike** (`10→500→10 VUs`, `29.27s`) | **28.6 / 3478.9 / 6101.1 ms** *(đỉnh 500 VU `p99 6187 ms`; hồi phục 10 VU `p95 43.8 ms`, `0` lỗi)* | `170` fails: `p95` **1648.6 ms** / `p99` **8130.7 ms** | **166.6 RPS** (pha sốc `396.6/s`, `4,877` reqs, `500` VU) | **3.486%** *(pha sốc `4.188%`: `0 / 9 / 161`)* | `identity` CPU **187.5%** (`106.3M`), `social` `55.2%`, Outbox=`157`, DB=`1` |
+| **Soak** (`30 VUs`, `60.17s`) | **9.6 / 23.2 / 72.2 ms** | `0` fails (`-`) | **119.6 RPS** (`7,199` reqs, `30` VU) | **0.000%** (`0 / 0 / 0`) | `identity` CPU **29.6%** (`103M→106.3M`), `chat` `29.3%` (`70.7M→69.7M`), Outbox=`0`, DB=`0` |
+| **Breakpoint** (`60→850 VUs`, `52.61s`) | **98.8 / 3121.3 / 4655.2 ms** *(tại `700 VU` `p99` vỡ lên `4902.1 ms`)* | `8` fails: **1513.9 ms** | **526.2 RPS** (trần **562.2/s** ở `400 VU`; `700 VU` tụt `502.7/s`, `27,686` reqs) | **0.029%** (`0 / 0 / 8`) | `identity` CPU **123.7%** (`106.5M`), `chat` **96.0%** (`75.9M`), Outbox=`0`, DB=`0` |
 
 ![WebChat SOA — 5 Locust Test Types & 4 Golden Signals](./charts/06_locust_5types_4signals.png)
 
 ![WebChat SOA Full-System Performance](./charts/04_locust_system_perf.png)
 
 **Vấn đề hiệu năng & Giải pháp:**
-1. **Nghẽn `PBKDF2` & `single worker` Identity (`CPU 93.6%` ở Breakpoint):** `PBKDF2-HMAC-SHA256` tốn CPU trên worker đơn làm tăng độ trễ dây chuyền khi số lượng `/register` + `/login` tăng vọt. -> **Giải pháp:** Chạy `uvicorn --workers 4`, chuyển hash sang `asyncio.to_thread(...)`, và cache lookup user trên Redis.
-2. **Nghẽn `single worker` WebSocket & Spike 5xx (`chat` CPU `94.9%–96.1%`, `1` lỗi `1515.3 ms` khi dồn 160 VU trong Spike):** -> **Giải pháp:** Scale Chat theo chiều ngang kết hợp Redis Pub/Sub cho WebSocket và nới connection pool asyncpg/Keep-Alive ở Nginx Gateway.
+1. **Nghẽn `PBKDF2` & `single worker` Identity (`CPU 187.5%`, `170` lỗi & `157` Outbox pending khi Spike 500 VUs):** Khi 500 VU dồn đăng ký/đăng nhập trong 2 giây, `PBKDF2-HMAC-SHA256` trên 1 worker làm tắc event loop và dồn hàng đợi Outbox, đẩy `p99` lên `6.19s` (`4.188%` lỗi). -> **Giải pháp:** Chạy `uvicorn --workers 4`, chuyển hash sang `asyncio.to_thread(...)`, và cache lookup user trên Redis.
+2. **Trần `562.2 RPS` & bão hòa `single worker` Chat (`chat` CPU `99.4%` ở Stress, `p99` vỡ lên `4.90s` ở Breakpoint `700 VUs`):** Từ `400` lên `850 VUs`, thông lượng không tăng thêm (`562 -> 503–558 RPS`) mà toàn bộ áp lực chuyển thành độ trễ hàng đợi (gấp ~70x so với Load). -> **Giải pháp:** Scale Chat theo chiều ngang kết hợp Redis Pub/Sub cho WebSocket và nới connection pool asyncpg/Keep-Alive ở Nginx Gateway.
 
 ---
 
@@ -73,7 +73,7 @@ Toàn bộ Unit Test của các service và Frontend đạt **0 fail**, kiểm t
 
 | Mã | Mức độ | Rủi ro | Khuyến nghị |
 | :---: | :---: | --- | --- |
-| **R1** | Cao | PBKDF2 đồng bộ trên 1 worker gây nghẽn CPU khi spike (`/register` + `/login` chạm `93.6% CPU`) | Bật `--workers 4`, chuyển hash sang `asyncio.to_thread(...)` và cache read-through trên Redis |
+| **R1** | Cao | PBKDF2 đồng bộ trên 1 worker gây nghẽn CPU khi spike (`identity` `187.5% CPU`, `170` lỗi & `157` Outbox pending ở Spike 500 VUs) | Bật `--workers 4`, chuyển hash sang `asyncio.to_thread(...)` và cache read-through trên Redis |
 | **R2** | Cao | Social/Chat xác thực JWT cục bộ nên phiên sau `logout`/`revoke_all` hoặc WebSocket mở vẫn sống tới hết TTL | Đồng bộ revocation store dùng chung cho Gateway/Social/Chat và đóng WebSocket theo sự kiện thu hồi |
 | **R3** | Trung bình | Dùng chung key `HS256` (`TTL 3600s`) và lưu `accessToken`/`refreshToken` trong `sessionStorage` dễ lộ nếu dính XSS | Giảm TTL còn `900s` hoặc chuyển `RS256/EdDSA`, siết CSP và cân nhắc cookie `HttpOnly` cho refresh token |
 | **R4** | Trung bình | Social & Chat (`/tts`, `/summary`, upload, WS) chưa có rate limit riêng theo người dùng | Thêm Redis token-bucket cho upload/AI/TTS/WS |
