@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "b2c3d4e5-f6a7-4b2c-9d3e-4f5a6b7c8d9e",
     "name": "02_social",
-    "description": "Social service API tests: friend requests, friendship states, and direct conversations",
+    "description": "Social service API tests: friend requests, friends, direct conversations, groups, and conversation lists",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -459,6 +459,858 @@
           "raw": "{{base_url}}/api/v1/friend-requests/{{friend_request_ac_id}}",
           "host": ["{{base_url}}"],
           "path": ["api", "v1", "friend-requests", "{{friend_request_ac_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.14 - Send Friend Request Again (User A -> User C)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test(\"New pending request to User C\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.status).to.eql('pending');",
+              "    pm.expect(json.recipient.id).to.eql(pm.environment.get('user_c_id'));",
+              "    pm.environment.set('friend_request_ac_id', json.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_c_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.15 - Accept Friend Request (User C)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Request is accepted\", function () {",
+              "    pm.expect(pm.response.json().status).to.eql('accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_c_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"accepted\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests/{{friend_request_ac_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests", "{{friend_request_ac_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.16 - List Friends Page 1 (User A, limit=1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"First friend by username is User B and there is a next page\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items.length).to.eql(1);",
+              "    pm.expect(json.items[0].id).to.eql(pm.environment.get('user_b_id'));",
+              "    pm.expect(json.next_cursor).to.be.a('string').and.not.empty;",
+              "    pm.environment.set('friends_next_cursor', json.next_cursor);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friends?limit=1",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friends"],
+          "query": [
+            { "key": "limit", "value": "1" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.17 - List Friends Page 2 with Cursor (User A)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Second page is User C and is the last page\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items.length).to.eql(1);",
+              "    pm.expect(json.items[0].id).to.eql(pm.environment.get('user_c_id'));",
+              "    pm.expect(json.next_cursor).to.eql(null);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friends?limit=1&cursor={{friends_next_cursor}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friends"],
+          "query": [
+            { "key": "limit", "value": "1" },
+            { "key": "cursor", "value": "{{friends_next_cursor}}" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.18 - List Friends with Invalid Cursor (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is INVALID_CURSOR\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('INVALID_CURSOR');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friends?cursor=abc",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friends"],
+          "query": [
+            { "key": "cursor", "value": "abc" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.19 - Create Group Without Idempotency-Key (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is VALIDATION_ERROR\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom SOA\",\n  \"member_ids\": [\"{{user_b_id}}\", \"{{user_c_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.20 - Create Group with Only One Member (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is INVALID_MEMBERS\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('INVALID_MEMBERS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom SOA\",\n  \"member_ids\": [\"{{user_b_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.21 - Create Group with a Non-Friend Rejected (User B with A and C, 403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 403 Forbidden\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Error code is FRIENDSHIP_REQUIRED\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('FRIENDSHIP_REQUIRED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom SOA\",\n  \"member_ids\": [\"{{user_a_id}}\", \"{{user_c_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.22 - Create Group (User A with B and C, 201)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('group_idempotency_key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test(\"Response has exactly the fields in the contract\", function () {",
+              "    pm.expect(pm.response.json()).to.have.all.keys('id', 'type', 'name', 'created_by', 'member_count', 'created_at');",
+              "});",
+              "pm.test(\"Group has 3 members and User A as creator\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.type).to.eql('group');",
+              "    pm.expect(json.name).to.eql('Nhom SOA');",
+              "    pm.expect(json.member_count).to.eql(3);",
+              "    pm.expect(json.created_by.id).to.eql(pm.environment.get('user_a_id'));",
+              "    pm.environment.set('group_conversation_id', json.id);",
+              "    pm.environment.set('group_created_response', JSON.stringify(json));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" },
+          { "key": "Idempotency-Key", "value": "{{group_idempotency_key}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom SOA\",\n  \"member_ids\": [\"{{user_b_id}}\", \"{{user_c_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.23 - Replay Same Key with Members Reversed (200, same group)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Returns exactly the same response as 02.22\", function () {",
+              "    var firstResponse = JSON.parse(pm.environment.get('group_created_response'));",
+              "    pm.expect(pm.response.json()).to.eql(firstResponse);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" },
+          { "key": "Idempotency-Key", "value": "{{group_idempotency_key}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom SOA\",\n  \"member_ids\": [\"{{user_c_id}}\", \"{{user_b_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.24 - Same Key with a New Name (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 409 Conflict\", function () {",
+              "    pm.response.to.have.status(409);",
+              "});",
+              "pm.test(\"Error code is IDEMPOTENCY_CONFLICT\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_CONFLICT');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" },
+          { "key": "Idempotency-Key", "value": "{{group_idempotency_key}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Nhom khac\",\n  \"member_ids\": [\"{{user_b_id}}\", \"{{user_c_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/groups",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "groups"]
+        }
+      }
+    },
+    {
+      "name": "02.25 - List Conversations (User A, newest first)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Group comes first and the direct chat with User B is listed\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items[0].id).to.eql(pm.environment.get('group_conversation_id'));",
+              "    pm.expect(json.items[0].type).to.eql('group');",
+              "    var directIds = [];",
+              "    for (var i = 0; i < json.items.length; i++) {",
+              "        if (json.items[i].type === 'direct') {",
+              "            directIds.push(json.items[i].id);",
+              "        }",
+              "    }",
+              "    pm.expect(directIds).to.include(pm.environment.get('direct_conversation_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations"]
+        }
+      }
+    },
+    {
+      "name": "02.26 - Get Group Detail (User C)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Member sees the group with 3 members\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.name).to.eql('Nhom SOA');",
+              "    pm.expect(json.member_count).to.eql(3);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_c_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{group_conversation_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{group_conversation_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.27 - List Group Members Page 1 (User B, limit=2)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"First two members by username, with a next page\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.items.length).to.eql(2);",
+              "    pm.expect(json.items[0].username).to.eql(pm.environment.get('user_a_username'));",
+              "    pm.expect(json.items[1].username).to.eql(pm.environment.get('user_b_username'));",
+              "    pm.expect(json.next_cursor).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_b_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{group_conversation_id}}/members?limit=2",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{group_conversation_id}}", "members"],
+          "query": [
+            { "key": "limit", "value": "2" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "02.28 - Outsider Cannot See Direct Chat A-B (User C, 404)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 404 Not Found\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Error code is CONVERSATION_NOT_FOUND\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('CONVERSATION_NOT_FOUND');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_c_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.29 - Remove Friend (User A removes User C, 204)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 204 No Content\", function () {",
+              "    pm.response.to.have.status(204);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friends/{{user_c_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friends", "{{user_c_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.30 - Remove Friend Again Is Idempotent (204)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 204 No Content\", function () {",
+              "    pm.response.to.have.status(204);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/friends/{{user_c_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friends", "{{user_c_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.31 - Add User B Who Is Already in the Group (200, still 3 members)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Same group and member count does not change\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.id).to.eql(pm.environment.get('group_conversation_id'));",
+              "    pm.expect(json.member_count).to.eql(3);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"member_ids\": [\"{{user_b_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{group_conversation_id}}/members",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{group_conversation_id}}", "members"]
+        }
+      }
+    },
+    {
+      "name": "02.32 - Add Member to a Direct Chat Rejected (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422 Unprocessable Entity\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "pm.test(\"Error code is VALIDATION_ERROR\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"member_ids\": [\"{{user_b_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{direct_conversation_id}}/members",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{direct_conversation_id}}", "members"]
+        }
+      }
+    },
+    {
+      "name": "02.33 - Add a User Who Is No Longer a Friend Rejected (403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 403 Forbidden\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Error code is FRIENDSHIP_REQUIRED\", function () {",
+              "    pm.expect(pm.response.json().error.code).to.eql('FRIENDSHIP_REQUIRED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"member_ids\": [\"{{user_c_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{group_conversation_id}}/members",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{group_conversation_id}}", "members"]
+        }
+      }
+    },
+    {
+      "name": "02.34 - Log In as User D (account created in 01.16)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "    var json = pm.response.json();",
+              "    pm.environment.set('user_d_id', json.user.id);",
+              "    pm.environment.set('user_d_token', json.access_token);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{rt_username}}\",\n  \"password\": \"{{rt_password}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/auth/login",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "auth", "login"]
+        }
+      }
+    },
+    {
+      "name": "02.35 - Send Friend Request (User A -> User D)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 201 Created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "    pm.environment.set('friend_request_ad_id', pm.response.json().id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipient_id\": \"{{user_d_id}}\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests"]
+        }
+      }
+    },
+    {
+      "name": "02.36 - Accept Friend Request (User D)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Request is accepted\", function () {",
+              "    pm.expect(pm.response.json().status).to.eql('accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_d_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"accepted\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/friend-requests/{{friend_request_ad_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "friend-requests", "{{friend_request_ad_id}}"]
+        }
+      }
+    },
+    {
+      "name": "02.37 - Add User D to the Group (200, now 4 members)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200 OK\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Same group and member count increases to 4\", function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.id).to.eql(pm.environment.get('group_conversation_id'));",
+              "    pm.expect(json.member_count).to.eql(4);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{user_a_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"member_ids\": [\"{{user_d_id}}\"]\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/conversations/{{group_conversation_id}}/members",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "conversations", "{{group_conversation_id}}", "members"]
         }
       }
     }
