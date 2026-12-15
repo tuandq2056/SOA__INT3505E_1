@@ -11,6 +11,7 @@ the full async tests.
 
 import uuid
 from pathlib import Path
+from secrets import token_hex
 
 import pytest
 import pytest_asyncio
@@ -27,12 +28,16 @@ from app.models import UserModel  # noqa: F401
 # ---------------------------------------------------------------------------
 
 
+_SERVICE_KEY = token_hex(32)
+
+
 def _make_settings(tmp_path: Path) -> Settings:
     db_file = tmp_path / "test_identity.db"
     return Settings(
         database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
-        jwt_secret="test-browser-secret",
-        service_jwt_secret="test-service-secret",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=_SERVICE_KEY,
+        refresh_token_pepper=token_hex(32),
         auto_create_tables=False,  # we create tables ourselves below
     )
 
@@ -165,7 +170,7 @@ async def test_internal_get_user_enforces_service_token_audience(client) -> None
     # Wrong-audience service token → 403
     wrong_svc_token = sign_jwt(
         {"sub": "social", "aud": "chat-internal", "exp": 9_999_999_999},
-        "test-service-secret",
+        _SERVICE_KEY,
     )
     res_forbidden = await client.get(
         f"/internal/v1/users/{user_id}",
@@ -177,7 +182,7 @@ async def test_internal_get_user_enforces_service_token_audience(client) -> None
     # Valid service token → 200
     valid_svc_token = sign_jwt(
         {"sub": "social", "aud": "identity-internal", "exp": 9_999_999_999},
-        "test-service-secret",
+        _SERVICE_KEY,
     )
     res_ok = await client.get(
         f"/internal/v1/users/{user_id}",
@@ -314,8 +319,9 @@ async def test_google_oauth_protocol_flow_pkce_cookie_and_single_use_state(tmp_p
     db_file = tmp_path / "google_oauth.db"
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
-        jwt_secret="google-test-secret-32bytes-minimum",
-        service_jwt_secret="google-service-secret",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         google_oauth_enabled=True,
         google_client_id="test-google-client-id",
         google_client_secret="test-google-client-secret",
@@ -483,6 +489,11 @@ async def test_http_errors_and_db_outage_conform_to_error_response_contract(clie
     assert res_405.headers["X-Request-ID"] == rid_405
     assert res_405.json()["request_id"] == rid_405
     assert res_405.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert res_405.headers["Allow"] == "POST"
+
+    profile = await client.options("/api/v2/users/me")
+    assert profile.status_code == 405
+    assert profile.headers["Allow"] == "GET, PATCH"
 
 
 async def test_database_error_returns_503_identity_unavailable(tmp_path: Path):
@@ -664,8 +675,9 @@ async def test_google_oauth_preserves_duplicate_display_name_with_unique_tag(
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        jwt_secret="oauth-test-secret",
-        service_jwt_secret="oauth-test-service",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         google_oauth_enabled=True,
         google_client_id="cid",
         google_client_secret="csec",
@@ -725,6 +737,9 @@ def test_get_settings_google_defaults_dev_and_prod(monkeypatch) -> None:
     for key in ("IDENTITY_ENV", "ENV", "GOOGLE_REDIRECT_URI", "GOOGLE_COOKIE_SECURE"):
         monkeypatch.delenv(key, raising=False)
 
+    for key in ("JWT_SECRET", "SERVICE_JWT_SECRET", "REFRESH_TOKEN_PEPPER"):
+        monkeypatch.setenv(key, token_hex(32))
+    monkeypatch.setenv("IDENTITY_ENV", "development")
     dev_settings = get_settings()
     assert dev_settings.google_redirect_uri == "http://127.0.0.1:5173/auth/google/callback"
     assert dev_settings.google_cookie_secure is False

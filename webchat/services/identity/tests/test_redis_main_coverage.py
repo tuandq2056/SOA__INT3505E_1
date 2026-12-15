@@ -7,6 +7,7 @@ import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from secrets import token_hex
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -207,9 +208,9 @@ async def test_main_lifespan_redis_relay_and_error_handlers(tmp_path: Path) -> N
     db_path = tmp_path / "lifespan_redis.db"
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        jwt_secret="test-jwt-secret-must-be-32-chars!!",
-        service_jwt_secret="test-svc-secret-must-be-32-chars!",
-        refresh_token_pepper="test-pepper-32-chars-minimum-ok!",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         redis_url="redis://127.0.0.1:6379/0",
         outbox_poll_interval_seconds=0.05,
         auto_create_tables=True,
@@ -279,9 +280,9 @@ async def test_google_exchange_invalid_json_and_validation_fields(tmp_path: Path
     db_path = tmp_path / "google_err.db"
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        jwt_secret="test-jwt-secret-must-be-32-chars!!",
-        service_jwt_secret="test-svc-secret-must-be-32-chars!",
-        refresh_token_pepper="test-pepper-32-chars-minimum-ok!",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         google_oauth_enabled=True,
         google_client_id="cid",
         google_client_secret="csec",

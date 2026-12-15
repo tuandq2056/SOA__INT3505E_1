@@ -11,9 +11,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.routing import Match, Route
 from starlette.types import ASGIApp
 
-from app.config import Settings, get_settings, validate_production_secrets
+from app.config import Settings, get_settings
 from app.db import Base, create_engine_and_sessionmaker
 from app.domain.models import DomainError
 from app.models import UserModel  # noqa: F401
@@ -96,7 +97,6 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
-    validate_production_secrets(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -237,6 +237,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if exc.headers:
             for key, value in exc.headers.items():
                 response.headers.setdefault(key, value)
+        if status_code == 405:
+            # Starlette supplies only the first route's methods for a shared path.
+            methods = {
+                method
+                for route in router.routes
+                if isinstance(route, Route) and route.matches(request.scope)[0] == Match.PARTIAL
+                for method in route.methods or ()
+            }
+            if methods:
+                response.headers["Allow"] = ", ".join(sorted(methods))
         return response
 
     @app.exception_handler(SQLAlchemyError)
@@ -262,6 +272,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     return app
-
-
-app = create_app()

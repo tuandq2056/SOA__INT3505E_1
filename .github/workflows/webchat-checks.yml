@@ -109,6 +109,7 @@ jobs:
       - name: Run API and live UI E2E integration suite
         if: hashFiles('webchat/apitest/run.sh') != ''
         run: |
+          python3 scripts/init_env.py
           chmod +x apitest/run.sh
           KEEP_STACK=1 RUN_FULL_E2E=1 RUN_UI_E2E=1 WEBCHAT_LIVE_WEB_URL=http://127.0.0.1:5173 apitest/run.sh
       - name: Teardown stack
@@ -136,7 +137,9 @@ jobs:
       - name: Install PyYAML and Locust for schema and load checks
         run: python3 -m pip install --quiet pyyaml -r apitest/requirements-locust.txt
       - name: Start full stack including containerized web
-        run: docker compose up -d --build --wait
+        run: |
+          python3 scripts/init_env.py
+          docker compose up -d --build --wait
       - name: Verify live OpenAPI schemas and X-Request-ID
         run: BASE_URL=http://127.0.0.1:8080 python3 apitest/schema_check.py
       - name: Run gateway load smoke and containerized web check
@@ -179,7 +182,9 @@ jobs:
         with:
           node-version: '22'
       - name: Start full stack including containerized web
-        run: docker compose up -d --build --wait
+        run: |
+          python3 scripts/init_env.py
+          docker compose up -d --build --wait
       - name: Run Portman generated chained E2E across Identity -> Social -> Chat (Newman)
         run: |
           npx --yes newman run apitest/generated/webchat.portman.postman_collection.json \

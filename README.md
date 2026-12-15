@@ -361,12 +361,16 @@ Response `PUT /read-state` `200 OK`:
 
 ### 4.2 Cấu hình biến môi trường
 
-1. Sao chép file mẫu cho stack Docker (tùy chọn — Compose đã có giá trị dev mặc định an toàn cho local):
+1. Từ thư mục gốc, khởi tạo khóa cho Docker Compose trên máy phát triển hoặc sau khi cập nhật từ bản cũ.
    ```powershell
-   Copy-Item webchat\.env.example webchat\.env
+   python webchat/scripts/init_env.py
    ```
-   Các biến quan trọng trong `webchat/.env`:
-   - `JWT_SECRET`, `SERVICE_JWT_SECRET`, `JWT_ISSUER=webchat-identity`: **phải khớp** giữa Identity, Social và Chat.
+   Script tạo `webchat/.env` từ file mẫu nếu chưa có, sinh 32 byte ngẫu nhiên cho mỗi khóa còn thiếu hoặc để trống và giữ nguyên khóa đã đặt. Trên Linux/macOS có thể dùng `python3`. Không commit file `.env`.
+
+   - Compose dùng chung `JWT_SECRET`, `SERVICE_JWT_SECRET` và `JWT_ISSUER` giữa Identity, Social và Chat. Chỉ Identity nhận `REFRESH_TOKEN_PEPPER` để băm refresh token.
+   - Identity yêu cầu ba khóa khác nhau, mỗi khóa ít nhất 32 ký tự trong mọi môi trường. Nếu từng dùng khóa mẫu, hãy thay các khóa mẫu bằng khóa ngẫu nhiên riêng. Khi triển khai production, cung cấp khóa từ hệ thống quản lý bí mật.
+   - Khi nâng cấp từ bản dùng khóa JWT để băm refresh token, người dùng cần đăng nhập lại khi phiên hết hạn. Việc thay pepper không làm mất tài khoản hoặc tin nhắn.
+   - `IDENTITY_ENV` nhận `production` (mặc định), `development` hoặc `test`. Khi thiếu biến này, hệ thống lần lượt đọc `ENVIRONMENT` và `ENV`. Dùng `IDENTITY_ENV=development` khi thử Google OAuth qua HTTP trên máy cá nhân. Nếu để trống `GOOGLE_COOKIE_SECURE`, cookie sẽ có cờ Secure trong production.
    - `POSTGRES_PASSWORD`: mật khẩu chung cho 3 database (`identity`, `social`, `chat`).
    - `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`: tài khoản MinIO nội bộ cho Chat.
    - `GATEWAY_PORT=8080` (đổi thành `18080` nếu cổng `8080` đang bận).

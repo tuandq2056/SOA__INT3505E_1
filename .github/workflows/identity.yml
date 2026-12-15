@@ -60,6 +60,7 @@ jobs:
           node-version: '22'
       - name: Start isolated Identity + Postgres + Redis + Gateway stack
         run: |
+          python3 scripts/init_env.py
           docker compose -p identity-ci up -d --build --wait identity-db redis identity
           docker compose -p identity-ci up -d --build --no-deps --wait gateway
       - name: OWASP API and Gateway edge security probe

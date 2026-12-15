@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from secrets import token_hex
 
 import httpx
 import pytest
@@ -129,8 +130,9 @@ def test_schemathesis_identity_openapi_contract_all_checks(tmp_path: Path) -> No
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     settings = Settings(
         database_url=db_url,
-        jwt_secret="schemathesis-jwt-secret-32-chars!!",
-        service_jwt_secret="schemathesis-service-secret-32chars!",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         auto_create_tables=True,
     )
     app = create_app(settings)
@@ -150,8 +152,9 @@ def test_schemathesis_google_oauth_enabled_contract(tmp_path: Path) -> None:
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     settings = Settings(
         database_url=db_url,
-        jwt_secret="schemathesis-google-jwt-32-chars!!",
-        service_jwt_secret="schemathesis-google-svc-32-chars!!",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         auto_create_tables=True,
         google_oauth_enabled=True,
         google_client_id="cid-schemathesis",
@@ -238,8 +241,9 @@ def test_schemathesis_custom_security_invariants_across_identity_ops(tmp_path: P
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     settings = Settings(
         database_url=db_url,
-        jwt_secret="schemathesis-custom-jwt-32-chars!!",
-        service_jwt_secret="schemathesis-custom-svc-32-chars!!",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         auto_create_tables=True,
     )
     app = create_app(settings)

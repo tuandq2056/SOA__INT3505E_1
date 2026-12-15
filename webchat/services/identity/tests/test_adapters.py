@@ -2,6 +2,7 @@
 
 import uuid
 from pathlib import Path
+from secrets import token_hex
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -74,8 +75,9 @@ class InMemoryUserRepository:
 async def test_idn1_and_idn2_use_cases_with_in_memory_adapter() -> None:
     settings = Settings(
         database_url="sqlite+aiosqlite:///:memory:",
-        jwt_secret="unit-test-user-secret",
-        service_jwt_secret="unit-test-service-secret",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
     )
     repo = InMemoryUserRepository()
     hasher = Pbkdf2PasswordHasher()
@@ -142,8 +144,9 @@ async def test_client_adapter_plugs_into_identity_http_adapter(tmp_path: Path) -
     db_path = tmp_path / "client_adapter.db"
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        jwt_secret="client-adapter-user-secret",
-        service_jwt_secret="client-adapter-service-secret",
+        jwt_secret=token_hex(32),
+        service_jwt_secret=token_hex(32),
+        refresh_token_pepper=token_hex(32),
         auto_create_tables=False,
     )
     engine = create_async_engine(settings.database_url, future=True)

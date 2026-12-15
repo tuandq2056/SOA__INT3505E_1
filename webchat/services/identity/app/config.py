@@ -1,16 +1,18 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+_WEAK_SECRET_MARKERS = ("dev-webchat", "change-me", "secret")
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
     database_url: str
-    jwt_secret: str
-    service_jwt_secret: str
+    jwt_secret: str = field(repr=False)
+    service_jwt_secret: str = field(repr=False)
+    refresh_token_pepper: str = field(repr=False)
     jwt_issuer: str = "webchat-identity"
     token_ttl_seconds: int = 3600
     refresh_token_ttl_seconds: int = 604_800
-    refresh_token_pepper: str = ""
     google_oauth_enabled: bool = False
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -23,35 +25,39 @@ class Settings:
     db_command_timeout: int = 10
     redis_url: str = ""
     outbox_poll_interval_seconds: float = 0.5
-    environment: str = "development"
+    environment: str = "production"
     login_max_attempts: int = 8
     login_window_seconds: int = 60
 
-
-_WEAK_SECRET_MARKERS = ("dev-webchat", "change-me", "secret")
-
-
-def validate_production_secrets(settings: Settings) -> None:
-    """Fail fast on startup if production is configured with weak or dev JWT secrets."""
-    if settings.environment.lower() != "production":
-        return
-    for name, value in (
-        ("JWT_SECRET", settings.jwt_secret),
-        ("SERVICE_JWT_SECRET", settings.service_jwt_secret),
-    ):
-        lowered = value.lower()
-        if len(value) < 32 or any(marker in lowered for marker in _WEAK_SECRET_MARKERS):
-            raise ValueError(f"{name} must be a strong >=32-char secret in production")
-    if settings.jwt_secret == settings.service_jwt_secret:
-        raise ValueError("JWT_SECRET and SERVICE_JWT_SECRET must be distinct in production")
+    def __post_init__(self) -> None:
+        if self.environment not in {"production", "development", "test"}:
+            raise ValueError("IDENTITY_ENV must be production, development or test")
+        keys = {
+            "JWT_SECRET": self.jwt_secret,
+            "SERVICE_JWT_SECRET": self.service_jwt_secret,
+            "REFRESH_TOKEN_PEPPER": self.refresh_token_pepper,
+        }
+        for name, value in keys.items():
+            if not value.strip():
+                raise ValueError(f"{name} is required")
+            if (
+                value != value.strip()
+                or len(value) < 32
+                or len(set(value)) == 1
+                or any(marker in value.lower() for marker in _WEAK_SECRET_MARKERS)
+            ):
+                raise ValueError(f"{name} must be a strong random key of at least 32 characters")
+        if len(set(keys.values())) != len(keys):
+            raise ValueError("JWT_SECRET, SERVICE_JWT_SECRET and REFRESH_TOKEN_PEPPER must differ")
 
 
 def get_settings() -> Settings:
-    jwt_secret = os.getenv("JWT_SECRET", "dev-webchat-jwt-secret-change-me-32chars")
-    environment = os.getenv("IDENTITY_ENV", os.getenv("ENV", "development")).strip()
+    environment = os.getenv(
+        "IDENTITY_ENV", os.getenv("ENVIRONMENT", os.getenv("ENV", "production"))
+    ).strip().lower()
     raw_cookie_secure = os.getenv("GOOGLE_COOKIE_SECURE")
     google_cookie_secure = (
-        environment.lower() == "production"
+        environment == "production"
         if raw_cookie_secure is None or raw_cookie_secure.strip() == ""
         else raw_cookie_secure.strip().lower() == "true"
     )
@@ -60,15 +66,12 @@ def get_settings() -> Settings:
             "DATABASE_URL",
             "sqlite+aiosqlite:///./identity.db",
         ),
-        jwt_secret=jwt_secret,
-        service_jwt_secret=os.getenv(
-            "SERVICE_JWT_SECRET",
-            "dev-webchat-service-jwt-secret-change-me",
-        ),
+        jwt_secret=os.getenv("JWT_SECRET", ""),
+        service_jwt_secret=os.getenv("SERVICE_JWT_SECRET", ""),
+        refresh_token_pepper=os.getenv("REFRESH_TOKEN_PEPPER", ""),
         jwt_issuer=os.getenv("JWT_ISSUER", "webchat-identity"),
         token_ttl_seconds=int(os.getenv("TOKEN_TTL_SECONDS", "3600")),
         refresh_token_ttl_seconds=int(os.getenv("REFRESH_TOKEN_TTL_SECONDS", "604800")),
-        refresh_token_pepper=os.getenv("REFRESH_TOKEN_PEPPER", jwt_secret),
         google_oauth_enabled=os.getenv("GOOGLE_OAUTH_ENABLED", "false").lower() == "true",
         google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),

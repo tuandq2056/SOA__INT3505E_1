@@ -7,6 +7,9 @@ Frontend React + TypeScript + Vite, giao diện tiếng Việt theo phong cách 
 Cần Node.js 22.12+, npm và Docker Compose. Các lệnh dưới đây chạy từ **thư mục gốc repo** `SOA__INT2505E_1`:
 
 ```powershell
+# Khởi tạo khóa Docker khi chạy lần đầu hoặc nâng cấp từ bản cũ
+python webchat/scripts/init_env.py
+
 # 1. Khởi chạy hạ tầng backend (PostgreSQL, Redis, MinIO, Identity, Social, Chat, Nginx Gateway :8080)
 make up-all
 # Hoặc dùng trực tiếp Docker Compose:

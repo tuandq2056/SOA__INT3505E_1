@@ -50,8 +50,7 @@ class JwtTokenAdapter:
         return generate_refresh_token()
 
     def hash_refresh_token(self, raw_token: str) -> str:
-        pepper = self._settings.refresh_token_pepper or self._settings.jwt_secret
-        return hash_refresh_token(raw_token, pepper)
+        return hash_refresh_token(raw_token, self._settings.refresh_token_pepper)
 
     def verify_user_token(self, token: str) -> dict[str, Any]:
         return verify_jwt(

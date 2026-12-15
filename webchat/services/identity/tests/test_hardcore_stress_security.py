@@ -14,6 +14,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from secrets import token_hex
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -43,8 +44,9 @@ def _make_settings(tmp_path: Path, **overrides) -> Settings:
     db_file = tmp_path / "hardcore_identity.db"
     kwargs: dict = {
         "database_url": f"sqlite+aiosqlite:///{db_file.as_posix()}",
-        "jwt_secret": "hardcore-user-jwt-secret-32chars-min",
-        "service_jwt_secret": "hardcore-service-jwt-secret-32chars",
+        "jwt_secret": token_hex(32),
+        "service_jwt_secret": token_hex(32),
+        "refresh_token_pepper": token_hex(32),
         "auto_create_tables": False,
     }
     kwargs.update(overrides)
@@ -415,8 +417,6 @@ async def test_identity_integrity_and_anti_hijack_invariants(tmp_path: Path) -> 
     """Guarantees zero identity confusion, no OAuth email takeover, and strict claim checks."""
     settings = _make_settings(
         tmp_path,
-        jwt_secret="user-jwt-secret-strong-32-bytes!!",
-        service_jwt_secret="internal-svc-secret-strong-32b!!",
         google_oauth_enabled=True,
         google_client_id="cid-sec",
         google_client_secret="csec-sec",
