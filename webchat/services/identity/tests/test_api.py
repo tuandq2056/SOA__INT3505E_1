@@ -620,12 +620,14 @@ async def test_register_display_name_patch_v2_and_google_display_name(
     assert patched.json()["username"] == "beta_user"
     assert patched.json()["id"] == reg2.json()["id"]
 
-    invalid_patch = await client.patch(
-        "/api/v2/users/me",
-        headers={"Authorization": f"Bearer {tok2}"},
-        json={"display_name": "x" * 65},
-    )
-    assert invalid_patch.status_code == 422
+    for invalid_name in ("x" * 65, "   ", "bad\x00name"):
+        invalid_patch = await client.patch(
+            "/api/v2/users/me",
+            headers={"Authorization": f"Bearer {tok2}"},
+            json={"display_name": invalid_name},
+        )
+        assert invalid_patch.status_code == 422
+        assert invalid_patch.json()["error"]["code"] == "VALIDATION_ERROR"
 
     unauth_patch = await client.patch("/api/v2/users/me", json={"display_name": "Hacker"})
     assert unauth_patch.status_code == 401
