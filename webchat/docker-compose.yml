@@ -105,8 +105,8 @@ services:
       GOOGLE_OAUTH_ENABLED: ${GOOGLE_OAUTH_ENABLED:-false}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/api/v1/auth/google/callback}
-      GOOGLE_COOKIE_SECURE: ${GOOGLE_COOKIE_SECURE:-true}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://127.0.0.1:5173/auth/google/callback}
+      GOOGLE_COOKIE_SECURE: ${GOOGLE_COOKIE_SECURE:-false}
     depends_on:
       identity-db:
         condition: service_healthy

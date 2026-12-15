@@ -14,7 +14,7 @@ class Settings:
     google_oauth_enabled: bool = False
     google_client_id: str = ""
     google_client_secret: str = ""
-    google_redirect_uri: str = "http://localhost:8080/api/v1/auth/google/callback"
+    google_redirect_uri: str = "http://127.0.0.1:5173/auth/google/callback"
     google_cookie_secure: bool = True
     auto_create_tables: bool = True
     db_pool_size: int = 10
@@ -48,6 +48,13 @@ def validate_production_secrets(settings: Settings) -> None:
 
 def get_settings() -> Settings:
     jwt_secret = os.getenv("JWT_SECRET", "dev-webchat-jwt-secret-change-me-32chars")
+    environment = os.getenv("IDENTITY_ENV", os.getenv("ENV", "development")).strip()
+    raw_cookie_secure = os.getenv("GOOGLE_COOKIE_SECURE")
+    google_cookie_secure = (
+        environment.lower() == "production"
+        if raw_cookie_secure is None or raw_cookie_secure.strip() == ""
+        else raw_cookie_secure.strip().lower() == "true"
+    )
     return Settings(
         database_url=os.getenv(
             "DATABASE_URL",
@@ -65,11 +72,12 @@ def get_settings() -> Settings:
         google_oauth_enabled=os.getenv("GOOGLE_OAUTH_ENABLED", "false").lower() == "true",
         google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
+        environment=environment,
         google_redirect_uri=os.getenv(
             "GOOGLE_REDIRECT_URI",
-            "http://localhost:8080/api/v1/auth/google/callback",
+            "http://127.0.0.1:5173/auth/google/callback",
         ).strip(),
-        google_cookie_secure=os.getenv("GOOGLE_COOKIE_SECURE", "true").lower() == "true",
+        google_cookie_secure=google_cookie_secure,
         auto_create_tables=os.getenv("AUTO_CREATE_TABLES", "true").lower() == "true",
         db_pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
         db_max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
@@ -77,7 +85,6 @@ def get_settings() -> Settings:
         db_command_timeout=int(os.getenv("DB_COMMAND_TIMEOUT", "10")),
         redis_url=os.getenv("REDIS_URL", "").strip(),
         outbox_poll_interval_seconds=float(os.getenv("OUTBOX_POLL_INTERVAL_SECONDS", "0.5")),
-        environment=os.getenv("IDENTITY_ENV", os.getenv("ENV", "development")).strip(),
         login_max_attempts=int(os.getenv("LOGIN_RATE_LIMIT_MAX", "8")),
         login_window_seconds=int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "60")),
     )
