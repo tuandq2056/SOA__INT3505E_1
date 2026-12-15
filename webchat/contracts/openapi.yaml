@@ -1740,8 +1740,8 @@ components:
         display_name:
           type: [string, "null"]
           minLength: 1
-          maxLength: 64
-          description: Optional mutable non-unique display name. Defaults to normalized username when omitted.
+          pattern: '^\s*[^\s\u0000][^\u0000]{0,63}\s*$'
+          description: Optional display name. Defaults to normalized username when omitted or null.
 
     LoginRequest:
       type: object
@@ -1787,9 +1787,9 @@ components:
       required: [display_name]
       properties:
         display_name:
-          type: string
+          type: [string, "null"]
           minLength: 1
-          maxLength: 64
+          pattern: '^\s*[^\s\u0000][^\u0000]{0,63}\s*$'
 
     TokenResponse:
       type: object
