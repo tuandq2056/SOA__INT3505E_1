@@ -20,6 +20,7 @@ vi.mock('../auth/AuthProvider', () => ({
     updateDisplayName: vi.fn(),
     setProfile: vi.fn(),
     logout: vi.fn(),
+    revokeAllSessions: vi.fn(),
   }),
 }))
 

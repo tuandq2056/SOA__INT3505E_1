@@ -1601,6 +1601,13 @@ svg {
   color:#bb5e67
 }
 
+.revoke-all-profile {
+  width:100%;
+  margin-top:10px;
+  font-size:.82rem;
+  color:#9c535b
+}
+
 .group-create-dialog {
   border:1px solid var(--border);
   border-radius:22px;

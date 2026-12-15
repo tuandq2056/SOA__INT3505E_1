@@ -129,6 +129,12 @@ export interface ChatRuntime {
   deactivate: (id: string) => void;
   reload: (id: string) => void;
   loadOlder: (id: string) => void;
+  loadUntilMessage: (
+    id: string,
+    targetMessageId: string,
+    targetSeq: number,
+  ) => Promise<'found' | 'not_found' | 'aborted' | 'error'>;
+  cancelOlder: (id: string) => void;
   sendText: (id: string, text: string) => boolean;
   sendAttachment: (id: string, kind: AttachmentKind, file: Blob, fileName?: string) => Promise<boolean>;
   clearUploadError: (id: string) => void;
@@ -602,6 +608,95 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, startRequest, update, user?.id]);
 
+  const cancelOlder = useCallback((id: string) => {
+    const key = `older:${id}`;
+    const controller = requests.current.get(key);
+    if (controller) {
+      controller.abort();
+      requests.current.delete(key);
+    }
+    update(id, previous => (previous.paging ? { ...previous, paging: false } : previous));
+  }, [update]);
+
+  const loadUntilMessage = useCallback(async (
+    id: string,
+    targetMessageId: string,
+    targetSeq: number,
+  ): Promise<'found' | 'not_found' | 'aborted' | 'error'> => {
+    const initial = dataRef.current[id];
+    if (initial?.messages.some(message => message.id === targetMessageId)) {
+      return 'found';
+    }
+    if (!accessToken || !initial?.initialized || initial.messages.length === 0 || !initial.hasMore) {
+      return 'not_found';
+    }
+
+    const { controller, key, version } = startRequest('older', id);
+    update(id, previous => ({ ...previous, paging: true, historyError: '' }));
+
+    try {
+      let pages = 0;
+      const maxJumpPages = 100;
+      while (pages < maxJumpPages) {
+        if (controller.signal.aborted || generation.current !== version) {
+          return 'aborted';
+        }
+        const currentRecord = dataRef.current[id];
+        if (!currentRecord) return 'not_found';
+        if (currentRecord.messages.some(message => message.id === targetMessageId)) {
+          return 'found';
+        }
+        if (!currentRecord.hasMore || currentRecord.messages.length === 0) {
+          return 'not_found';
+        }
+        const before = Math.min(...currentRecord.messages.map(message => message.seq));
+        if (before <= targetSeq) {
+          return 'not_found';
+        }
+
+        pages += 1;
+        const page = await api.listMessages(accessToken, id, {
+          before_seq: before,
+          limit: 100,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || generation.current !== version) {
+          return 'aborted';
+        }
+
+        const loadedIds = page.items.map(message => message.id);
+        engine.current?.markSeen(loadedIds);
+        playback.current?.markKnownMessages(loadedIds);
+        const older = page.items.filter(message => message.seq < before);
+        const hasMore = page.has_more && older.length > 0;
+        update(id, previous => ({
+          ...previous,
+          ...mergeConversationMessages(previous, older, user?.id ?? ''),
+          hasMore,
+        }));
+
+        if (older.some(message => message.id === targetMessageId)) {
+          return 'found';
+        }
+        if (!hasMore) {
+          return 'not_found';
+        }
+      }
+      return 'not_found';
+    } catch (cause) {
+      if (controller.signal.aborted || generation.current !== version || isAbortError(cause)) {
+        return 'aborted';
+      }
+      update(id, previous => ({ ...previous, historyError: errorMessage(cause) }));
+      return 'error';
+    } finally {
+      if (!controller.signal.aborted && generation.current === version) {
+        update(id, previous => ({ ...previous, paging: false }));
+      }
+      if (requests.current.get(key) === controller) requests.current.delete(key);
+    }
+  }, [accessToken, startRequest, update, user?.id]);
+
   const sendText = useCallback((id: string, text: string) => {
     if (!text.trim() || [...text].length > 4000 || !engine.current || !dataRef.current[id]?.initialized || connection.status !== 'connected' || connection.conversationId !== id) return false;
     try {
@@ -857,10 +952,10 @@ export function ChatRuntimeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ChatRuntime>(() => ({
     conversations, connection: { ...connection, error: protocolError || connection.error }, pending,
-    ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError,
+    ensureConversations, activate, deactivate, reload, loadOlder, loadUntilMessage, cancelOlder, sendText, sendAttachment, clearUploadError,
     toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, dismissUnread, summarizeUnread,
     summarizeRange, cancelRangeSummary, clearRangeSummary,
-  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, dismissUnread, summarizeUnread, summarizeRange, cancelRangeSummary, clearRangeSummary]);
+  }), [conversations, connection, protocolError, pending, ensureConversations, activate, deactivate, reload, loadOlder, loadUntilMessage, cancelOlder, sendText, sendAttachment, clearUploadError, toggleTts, stopAllPlayback, registerAudioElement, retryMessage, reconnect, markRead, dismissUnread, summarizeUnread, summarizeRange, cancelRangeSummary, clearRangeSummary]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
@@ -900,7 +995,11 @@ export function useConversationChat(conversation: Conversation) {
   return {
     ...data, connection: runtime.connection,
     pending: runtime.pending.filter(message => message.conversationId === id && !data.messages.some(committed => committed.sender.id === user?.id && committed.client_message_id === message.clientMessageId)),
-    loadOlder: () => { void runtime.loadOlder(id); }, reloadHistory: () => runtime.reload(id),
+    loadOlder: () => { void runtime.loadOlder(id); },
+    loadUntilMessage: (targetMessageId: string, targetSeq: number) =>
+      runtime.loadUntilMessage(id, targetMessageId, targetSeq),
+    cancelOlder: () => runtime.cancelOlder(id),
+    reloadHistory: () => runtime.reload(id),
     sendText: (text: string) => runtime.sendText(id, text),
     sendAttachment: (kind: AttachmentKind, file: Blob, fileName?: string) => runtime.sendAttachment(id, kind, file, fileName),
     clearUploadError: () => runtime.clearUploadError(id),

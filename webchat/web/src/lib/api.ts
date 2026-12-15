@@ -21,7 +21,13 @@ export interface TokenResponse {
   access_token: string
   token_type: 'Bearer'
   expires_in: number
+  refresh_token?: string
+  refresh_expires_in?: number
   user: PublicUser
+}
+
+export interface RevokeResponse {
+  revoked: number
 }
 
 export interface DirectConversation {
@@ -385,6 +391,41 @@ export const api = {
         signal,
       }),
     )
+  },
+
+  async refreshSession(refreshToken: string, signal?: AbortSignal): Promise<TokenResponse> {
+    return validateTokenResponse(
+      await request<TokenResponse>('/auth/refresh', {
+        method: 'POST',
+        body: { refresh_token: refreshToken },
+        signal,
+      }),
+    )
+  },
+
+  async logout(refreshToken: string, accessToken?: string, signal?: AbortSignal): Promise<void> {
+    await request<void>('/auth/logout', {
+      method: 'POST',
+      body: { refresh_token: refreshToken },
+      accessToken,
+      signal,
+    })
+  },
+
+  async revokeTokens(
+    accessToken: string,
+    { refreshToken, revokeAll }: { refreshToken?: string; revokeAll?: boolean } = {},
+    signal?: AbortSignal,
+  ): Promise<RevokeResponse> {
+    return request<RevokeResponse>('/auth/revoke', {
+      method: 'POST',
+      body: {
+        ...(refreshToken !== undefined ? { refresh_token: refreshToken } : {}),
+        ...(revokeAll !== undefined ? { revoke_all: revokeAll } : {}),
+      },
+      accessToken,
+      signal,
+    })
   },
 
   async getMe(accessToken: string, signal?: AbortSignal): Promise<PublicUser> {

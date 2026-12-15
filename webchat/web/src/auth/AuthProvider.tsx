@@ -61,6 +61,7 @@ interface AuthContextValue extends AuthState {
   updateDisplayName: (displayName: string) => Promise<PublicUserV2>
   setProfile: (profile: PublicUserV2 | null) => void
   logout: () => void
+  revokeAllSessions: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -71,18 +72,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const activeSession = useRef<Session | null>(null)
   const pending = useRef<AbortController | null>(null)
+  const refreshInFlight = useRef<AbortController | null>(null)
   const generation = useRef(0)
   const googleCallbackRef = useRef<GoogleCallback | null | undefined>(undefined)
 
   useEffect(() => () => {
     generation.current += 1
     pending.current?.abort()
+    refreshInFlight.current?.abort()
   }, [])
 
   const clearSession = useCallback((message: string | null = null) => {
     generation.current += 1
     pending.current?.abort()
     pending.current = null
+    refreshInFlight.current?.abort()
+    refreshInFlight.current = null
     activeSession.current = null
     removeSession()
     setSession(null)
@@ -96,12 +101,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return removeHandler
   }, [clearSession])
 
+  const buildSessionFromToken = useCallback((token: TokenResponse): Session => {
+    const now = Date.now()
+    const expiresAt = now + token.expires_in * 1000
+    const refreshToken = typeof token.refresh_token === 'string' && token.refresh_token ? token.refresh_token : undefined
+    const refreshExpiresAt =
+      refreshToken &&
+      typeof token.refresh_expires_in === 'number' &&
+      Number.isFinite(token.refresh_expires_in) &&
+      token.refresh_expires_in > 0
+        ? now + token.refresh_expires_in * 1000
+        : undefined
+    return {
+      accessToken: token.access_token,
+      expiresAt,
+      ...(refreshToken ? { refreshToken } : {}),
+      ...(refreshExpiresAt !== undefined ? { refreshExpiresAt } : {}),
+    }
+  }, [])
+
   const applyTokenSession = useCallback(async (token: TokenResponse, operation: number, signal?: AbortSignal) => {
-    const expiresAt = Date.now() + token.expires_in * 1000
+    const authenticatedSession = buildSessionFromToken(token)
     const user = await api.getMe(token.access_token, signal)
     if (generation.current !== operation || signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    if (expiresAt <= Date.now()) throw new ApiError('UNAUTHENTICATED', 401)
-    const authenticatedSession = { accessToken: token.access_token, expiresAt }
+    if (authenticatedSession.expiresAt <= Date.now()) throw new ApiError('UNAUTHENTICATED', 401)
     activeSession.current = authenticatedSession
     saveSession(authenticatedSession)
     setSession(authenticatedSession)
@@ -109,7 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.history.replaceState(null, '', window.location.pathname || '/')
     }
     setState({ user, profile: null, accessToken: token.access_token, status: 'authenticated', sessionMessage: null })
-  }, [])
+  }, [buildSessionFromToken])
 
   useEffect(() => {
     if (googleCallbackRef.current === undefined) {
@@ -162,15 +185,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController()
     pending.current = controller
     activeSession.current = stored
-    void api.getMe(stored.accessToken, controller.signal).then((user) => {
-      if (generation.current !== operation || controller.signal.aborted) return
-      if (stored.expiresAt <= Date.now()) {
-        clearSession(new ApiError('UNAUTHENTICATED').message)
-        return
-      }
-      setSession(stored)
-      setState({ user, profile: null, accessToken: stored.accessToken, status: 'authenticated', sessionMessage: null })
-    }).catch((error: unknown) => {
+    const restore =
+      stored.expiresAt <= Date.now() && stored.refreshToken
+        ? api.refreshSession(stored.refreshToken, controller.signal)
+            .then((refreshed) => applyTokenSession(refreshed, operation, controller.signal))
+        : api.getMe(stored.accessToken, controller.signal).then((user) => {
+            if (generation.current !== operation || controller.signal.aborted) return
+            if (stored.expiresAt <= Date.now()) {
+              clearSession(new ApiError('UNAUTHENTICATED').message)
+              return
+            }
+            setSession(stored)
+            setState({ user, profile: null, accessToken: stored.accessToken, status: 'authenticated', sessionMessage: null })
+          })
+    void restore.catch((error: unknown) => {
       if (generation.current !== operation || controller.signal.aborted || isAbortError(error)) return
       clearSession(errorMessage(error))
     })
@@ -182,21 +210,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session) return
-    const expire = () => {
-      if (activeSession.current === session && session.expiresAt <= Date.now()) {
+    const canRefresh =
+      Boolean(session.refreshToken) &&
+      (session.refreshExpiresAt === undefined || session.refreshExpiresAt > Date.now())
+
+    const runRefresh = () => {
+      if (activeSession.current !== session || !session.refreshToken || refreshInFlight.current) return
+      const controller = new AbortController()
+      refreshInFlight.current = controller
+      const operation = generation.current
+      void api.refreshSession(session.refreshToken, controller.signal)
+        .then((refreshed) => {
+          if (
+            controller.signal.aborted ||
+            generation.current !== operation ||
+            activeSession.current !== session
+          ) return
+          const nextSession = buildSessionFromToken(refreshed)
+          activeSession.current = nextSession
+          saveSession(nextSession)
+          setSession(nextSession)
+          setState((previous) => (
+            previous.accessToken === session.accessToken
+              ? { ...previous, accessToken: nextSession.accessToken }
+              : previous
+          ))
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || isAbortError(error) || generation.current !== operation) return
+          if (activeSession.current === session && session.expiresAt <= Date.now()) {
+            clearSession(new ApiError('UNAUTHENTICATED').message)
+          }
+        })
+        .finally(() => {
+          if (refreshInFlight.current === controller) refreshInFlight.current = null
+        })
+    }
+
+    const checkSession = () => {
+      if (activeSession.current !== session) return
+      const remaining = session.expiresAt - Date.now()
+      if (canRefresh && remaining <= 30_000) {
+        runRefresh()
+        return
+      }
+      if (remaining <= 0) {
         clearSession(new ApiError('UNAUTHENTICATED').message)
       }
     }
+
+    const remaining = Math.max(0, session.expiresAt - Date.now())
+    const refreshDelay = canRefresh
+      ? remaining > 60_000
+        ? remaining - 30_000
+        : Math.floor(remaining / 2)
+      : remaining
     // Recheck on focus because inactive tabs may throttle their timers.
-    const timeout = window.setTimeout(expire, Math.min(Math.max(0, session.expiresAt - Date.now()), 2_147_483_647))
-    window.addEventListener('focus', expire)
-    document.addEventListener('visibilitychange', expire)
+    const timeout = window.setTimeout(
+      canRefresh ? runRefresh : checkSession,
+      Math.min(refreshDelay, 2_147_483_647),
+    )
+    window.addEventListener('focus', checkSession)
+    document.addEventListener('visibilitychange', checkSession)
     return () => {
       window.clearTimeout(timeout)
-      window.removeEventListener('focus', expire)
-      document.removeEventListener('visibilitychange', expire)
+      window.removeEventListener('focus', checkSession)
+      document.removeEventListener('visibilitychange', checkSession)
     }
-  }, [session, clearSession])
+  }, [session, buildSessionFromToken, clearSession])
 
   const authenticate = useCallback(async (credentials: Credentials, createAccount: boolean) => {
     const operation = ++generation.current
@@ -249,9 +330,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ))
     return updated
   }, [])
-  const logout = useCallback(() => clearSession(), [clearSession])
+  const logout = useCallback(() => {
+    const current = activeSession.current
+    clearSession()
+    if (current?.refreshToken) {
+      void api.logout(current.refreshToken, current.accessToken).catch(() => {})
+    }
+  }, [clearSession])
 
-  return <AuthContext.Provider value={{ ...state, login, register, startGoogleLogin, updateDisplayName, setProfile, logout }}>{children}</AuthContext.Provider>
+  const revokeAllSessions = useCallback(async () => {
+    const current = activeSession.current
+    if (!current?.accessToken) {
+      clearSession()
+      return
+    }
+    try {
+      await api.revokeTokens(current.accessToken, { revokeAll: true })
+    } finally {
+      clearSession()
+    }
+  }, [clearSession])
+
+  return <AuthContext.Provider value={{ ...state, login, register, startGoogleLogin, updateDisplayName, setProfile, logout, revokeAllSessions }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthContextValue {
