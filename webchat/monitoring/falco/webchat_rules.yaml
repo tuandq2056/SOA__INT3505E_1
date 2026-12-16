@@ -1,0 +1,40 @@
+- rule: WebChat Interactive Shell Spawned in Container
+  desc: Detect interactive or unexpected shell launched inside a running WebChat container (excluding Docker healthchecks)
+  condition: >
+    evt.type in (execve, execveat) and container.id != host
+    and container.name startswith "webchat-"
+    and proc.name in (sh, bash, dash, ash, zsh)
+    and not proc.cmdline contains "healthz"
+    and not proc.cmdline contains "health/ready"
+    and not proc.cmdline contains "pg_isready"
+    and not proc.cmdline contains "ollama show"
+    and not proc.cmdline contains "minio/health"
+  output: >
+    Shell spawned in WebChat container (user=%user.name container=%container.name image=%container.image.repository cmd=%proc.cmdline)
+  priority: WARNING
+  tags: [webchat, container, shell]
+
+- rule: WebChat Sensitive Env or Secret File Access
+  desc: Detect unexpected read of .env or /etc/shadow inside WebChat containers
+  condition: >
+    evt.type in (open, openat, openat2) and container.id != host
+    and container.name startswith "webchat-"
+    and (fd.name endswith "/.env" or fd.name = "/etc/shadow")
+  output: >
+    Sensitive file read in WebChat container (file=%fd.name proc=%proc.cmdline container=%container.name)
+  priority: CRITICAL
+  tags: [webchat, secrets]
+
+- rule: WebChat Unexpected Network Client in Service Container
+  desc: Detect curl/wget/nc launched inside WebChat containers (excluding local healthz probes)
+  condition: >
+    evt.type in (execve, execveat) and container.id != host
+    and container.name startswith "webchat-"
+    and proc.name in (curl, wget, nc, ncat, socat)
+    and not proc.cmdline contains "127.0.0.1:8080/healthz"
+    and not proc.cmdline contains "127.0.0.1:80/healthz"
+    and not proc.cmdline contains "127.0.0.1:9000/minio/health/live"
+  output: >
+    Unexpected network utility executed in WebChat container (proc=%proc.cmdline container=%container.name)
+  priority: NOTICE
+  tags: [webchat, network, anomaly]

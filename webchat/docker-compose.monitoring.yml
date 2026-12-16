@@ -1,0 +1,113 @@
+services:
+  exporter:
+    image: python:alpine
+    restart: unless-stopped
+    security_opt:
+      - label=disable
+    ports:
+      - "127.0.0.1:9108:9108"
+    environment:
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT:-webchat}
+      EXPORTER_PORT: "9108"
+    command: ["python3", "/opt/exporter/exporter.py"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./monitoring/exporter/exporter.py:/opt/exporter/exporter.py:ro,z
+    networks:
+      - webchat_net
+
+  falco:
+    image: falcosecurity/falco:latest
+    restart: unless-stopped
+    privileged: true
+    security_opt:
+      - label=disable
+    pid: host
+    ports:
+      - "127.0.0.1:8765:8765"
+    entrypoint: ["/usr/bin/falco-host"]
+    command:
+      - -o
+      - engine.kind=modern_ebpf
+      - -o
+      - json_output=true
+      - -o
+      - json_include_output_property=true
+      - -o
+      - http_output.enabled=true
+      - -o
+      - http_output.url=http://exporter:9108/falco
+      - -o
+      - webserver.enabled=true
+      - -o
+      - webserver.listen_port=8765
+      - -o
+      - webserver.prometheus_metrics_enabled=true
+      - -o
+      - metrics.enabled=true
+      - -o
+      - metrics.interval=5s
+      - -o
+      - metrics.output_rule=false
+      - -o
+      - metrics.rules_counters_enabled=true
+      - -r
+      - /etc/falco/rules.d/webchat_rules.yaml
+    volumes:
+      - /usr/bin/falco:/usr/bin/falco-host:ro
+      - /usr/share/falco:/usr/share/falco:ro
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      - ./monitoring/falco/webchat_rules.yaml:/etc/falco/rules.d/webchat_rules.yaml:ro,z
+    depends_on:
+      - exporter
+    networks:
+      - webchat_net
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
+      - prometheus_data:/prometheus
+    depends_on:
+      - exporter
+      - falco
+    networks:
+      - webchat_net
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro,z
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - webchat_net
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  webchat_net:
+    external: true
+    name: ${COMPOSE_PROJECT:-webchat}_default

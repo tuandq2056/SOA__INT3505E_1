@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: WebChat Dashboards
+    orgId: 1
+    folder: WebChat SOA
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

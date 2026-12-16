@@ -38,8 +38,28 @@ help:
 	@echo "  make unit-test        Chay Unit tests + Coverage cho Identity va in bao cao"
 	@echo "  make integration-test Chay Schema + OWASP Probe + Chaos Redis cho Identity va in bao cao"
 	@echo "  make e2e-test         Chay Portman + Schemathesis-Newman + WS + Playwright E2E va in bao cao"
-	@echo "  make locust           Chay 5 loai test tai (Smoke/Load/Stress/Spike/Soak) + RED/USE/SLO + PNG chart"
+	@echo ""
+	@echo "Kiem thu tach theo tinh nang (nhanh khi tich hop moi - webchat/apitest/features.mk):"
+	@echo "  [Integration]"
+	@echo "  make int-schema       Kiem tra Gateway OpenAPI JSON schema & X-Request-ID"
+	@echo "  make int-security     Chay OWASP Gateway /internal, JWT gia, Brute-force 429, Headers"
+	@echo "  make int-oauth-tts    Chay Google OAuth PKCE/cookie/state + Azure Speech TTS live"
+	@echo "  make int-social-chat  Chay Tich hop cheo Identity <-> Social <-> Chat (Media/WS/AI/IDOR)"
+	@echo "  make int-chaos        Chay Chaos ngat Redis Outbox + Social/MinIO fail-closed 503"
+	@echo "  [E2E]"
+	@echo "  make e2e-smoke        Chay nhanh luong cot loi (Schema + Identity + WS Chat)"
+	@echo "  make e2e-auth         Chay Auth, Password policy, Refresh rotation/reuse, Revoke"
+	@echo "  make e2e-oauth-tts    Chay Google OAuth + Azure TTS probe + Playwright Google UI"
+	@echo "  make e2e-social       Chay Ket ban, Nhom idempotent, Cursor, Phan quyen Social"
+	@echo "  make e2e-chat         Chay Chat REST + WS 15 tin/replay/backfill + Media/WAV + AI Summary"
+	@echo "  make e2e-contract     Chay Portman Chained + Portman Variation + Schemathesis Fuzz"
+	@echo "  make e2e-ui           Chay Playwright UI (ho tro SPEC=... GREP=\"...\")"
+	@echo "  make locust           Chay 5 loai test tai he thong (Load/Stress/Spike/Soak/Breakpoint) + RED/USE/SLO + PNG chart"
 	@echo "  make test-locust      Bat Locust Web UI tai http://127.0.0.1:8089"
+	@echo "  make monitor-up       Bat stack monitoring (Grafana :3000, Console :9108, Prometheus :9090, Falco :8765)"
+	@echo "  make monitor-down     Tat stack monitoring"
+	@echo "  make monitor-ps       Xem trang thai stack monitoring"
+	@echo "  make monitor-test-falco  Tao su kien thu nghiem de kiem tra canh bao Falco -> Grafana"
 	@echo "  make down             Tat tat ca container"
 	@echo "  make clean            Tat va xoa volumes DB"
 	@echo ""
@@ -196,3 +216,24 @@ test-locust-headless: $(VENV_STAMP)
 			--html webchat/apitest/reports/locust_report.html
 
 test-identity-hardcore: test-identity-unit test-identity-fuzz test-identity-security test-identity-k6 test-identity-chaos test-identity-perf
+
+include webchat/apitest/features.mk
+
+MONITOR_COMPOSE := docker compose -p $(COMPOSE_PROJECT)-mon -f webchat/docker-compose.monitoring.yml
+
+.PHONY: monitor-up monitor-down monitor-ps monitor-test-falco
+
+monitor-up:
+	COMPOSE_PROJECT=$(COMPOSE_PROJECT) $(MONITOR_COMPOSE) up -d --force-recreate exporter falco prometheus grafana
+	@echo "Grafana Dashboard:       http://127.0.0.1:3000/d/webchat-observability"
+	@echo "Falco & Trace Console:   http://127.0.0.1:9108"
+	@echo "Prometheus:              http://127.0.0.1:9090"
+
+monitor-down:
+	COMPOSE_PROJECT=$(COMPOSE_PROJECT) $(MONITOR_COMPOSE) down
+
+monitor-ps:
+	COMPOSE_PROJECT=$(COMPOSE_PROJECT) $(MONITOR_COMPOSE) ps
+
+monitor-test-falco:
+	docker exec webchat-identity-1 sh -c "cat /etc/hostname >/dev/null && echo FALCO_TEST_SHELL_TRIGGERED"

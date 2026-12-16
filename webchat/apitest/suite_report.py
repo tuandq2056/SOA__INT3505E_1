@@ -560,15 +560,88 @@ def _build_steps(mode: str, py: str, gw_port: str, web_port: str) -> list[StepSp
 
     if mode == "locust":
         _ensure_gateway_ready(base_url)
-        scope = os.environ.get("LOCUST_SCOPE", "identity")
+        scope = os.environ.get("LOCUST_SCOPE", "all")
         suite_sel = os.environ.get("LOCUST_SUITE", "all").strip().lower()
-        soak_time = os.environ.get("SOAK_TIME", "25s")
+        soak_time = os.environ.get("SOAK_TIME", "60s")
         err_rate = os.environ.get("LOCUST_MAX_ERROR_RATE", "0.001")
         p99 = os.environ.get("LOCUST_MAX_P99_MS", "300")
 
         catalog = {
+            "load": StepSpec(
+                name="1. Load Test (Tai chuan RED+SLO)",
+                suite=f"scope={scope}, 30 users, 10/s, 20s",
+                key="locust_load",
+                cmd=(
+                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=load "
+                    "LOCUST_WAIT_MIN=0.1 LOCUST_WAIT_MAX=0.4 "
+                    f"LOCUST_MAX_ERROR_RATE={err_rate} LOCUST_MAX_P99_MS={p99} "
+                    f"{py} -m locust -f webchat/apitest/locustfile.py "
+                    f"--host {base_url} --headless -u 30 -r 10 -t 20s --only-summary "
+                    "--csv webchat/apitest/reports/locust_load "
+                    "--html webchat/apitest/reports/locust_report.html"
+                ),
+            ),
+            "stress": StepSpec(
+                name="2. Stress Test (Qua tai 60->420 VUs)",
+                suite=f"scope={scope}, 60->180->320->420 users (40s)",
+                key="locust_stress",
+                diagnostic=True,
+                cmd=(
+                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=stress "
+                    "LOCUST_WAIT_MIN=0.1 LOCUST_WAIT_MAX=0.4 "
+                    "LOCUST_MAX_ERROR_RATE=1.0 LOCUST_MAX_P99_MS=0 "
+                    f"{py} -m locust -f webchat/apitest/locustfile.py "
+                    f"--host {base_url} --headless --only-summary "
+                    "--csv webchat/apitest/reports/locust_stress "
+                    "--html webchat/apitest/reports/locust_stress.html"
+                ),
+            ),
+            "spike": StepSpec(
+                name="3. Spike Test (Dot bien 10->500->10 VUs)",
+                suite=f"scope={scope}, 10->500->10 users (28s)",
+                key="locust_spike",
+                diagnostic=True,
+                cmd=(
+                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=spike "
+                    "LOCUST_WAIT_MIN=0.1 LOCUST_WAIT_MAX=0.4 "
+                    "LOCUST_MAX_ERROR_RATE=1.0 LOCUST_MAX_P99_MS=0 "
+                    f"{py} -m locust -f webchat/apitest/locustfile.py "
+                    f"--host {base_url} --headless --only-summary "
+                    "--csv webchat/apitest/reports/locust_spike "
+                    "--html webchat/apitest/reports/locust_spike.html"
+                ),
+            ),
+            "soak": StepSpec(
+                name="4. Soak Test (Tai ben 30 VUs)",
+                suite=f"scope={scope}, 30 users, 15/s, {soak_time}",
+                key="locust_soak",
+                cmd=(
+                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=soak "
+                    "LOCUST_WAIT_MIN=0.1 LOCUST_WAIT_MAX=0.4 "
+                    f"LOCUST_MAX_ERROR_RATE={err_rate} LOCUST_MAX_P99_MS={p99} "
+                    f"{py} -m locust -f webchat/apitest/locustfile.py "
+                    f"--host {base_url} --headless -u 30 -r 15 -t {soak_time} --only-summary "
+                    "--csv webchat/apitest/reports/locust_soak "
+                    "--html webchat/apitest/reports/locust_soak.html"
+                ),
+            ),
+            "breakpoint": StepSpec(
+                name="5. Breakpoint Test (Tim tran 60->850 VUs)",
+                suite=f"scope={scope}, 60->160->280->400->550->700->850 users (47s)",
+                key="locust_breakpoint",
+                diagnostic=True,
+                cmd=(
+                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=breakpoint "
+                    "LOCUST_WAIT_MIN=0.1 LOCUST_WAIT_MAX=0.4 "
+                    "LOCUST_MAX_ERROR_RATE=1.0 LOCUST_MAX_P99_MS=0 "
+                    f"{py} -m locust -f webchat/apitest/locustfile.py "
+                    f"--host {base_url} --headless --only-summary "
+                    "--csv webchat/apitest/reports/locust_breakpoint "
+                    "--html webchat/apitest/reports/locust_breakpoint.html"
+                ),
+            ),
             "smoke": StepSpec(
-                name="1. Smoke Test (Baseline)",
+                name="0. Smoke Test (Baseline)",
                 suite=f"scope={scope}, 4 users, 4/s, 5s",
                 key="locust_smoke",
                 cmd=(
@@ -580,65 +653,9 @@ def _build_steps(mode: str, py: str, gw_port: str, web_port: str) -> list[StepSp
                     "--html webchat/apitest/reports/locust_smoke.html"
                 ),
             ),
-            "load": StepSpec(
-                name="2. Load Test (Tai chuan RED+SLO)",
-                suite=f"scope={scope}, 20 users, 5/s, 12s",
-                key="locust_load",
-                cmd=(
-                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=load "
-                    f"LOCUST_MAX_ERROR_RATE={err_rate} LOCUST_MAX_P99_MS={p99} "
-                    f"{py} -m locust -f webchat/apitest/locustfile.py "
-                    f"--host {base_url} --headless -u 20 -r 5 -t 12s --only-summary "
-                    "--csv webchat/apitest/reports/locust_load "
-                    "--html webchat/apitest/reports/locust_report.html"
-                ),
-            ),
-            "stress": StepSpec(
-                name="3. Stress Test (Tim tran / Breakpoint)",
-                suite=f"scope={scope}, step-ramp 15->35->65->100->150->220 users (24s)",
-                key="locust_stress",
-                diagnostic=True,
-                cmd=(
-                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=stress "
-                    "LOCUST_WAIT_MIN=0.05 LOCUST_WAIT_MAX=0.15 "
-                    "LOCUST_MAX_ERROR_RATE=1.0 LOCUST_MAX_P99_MS=0 "
-                    f"{py} -m locust -f webchat/apitest/locustfile.py "
-                    f"--host {base_url} --headless --only-summary "
-                    "--csv webchat/apitest/reports/locust_stress "
-                    "--html webchat/apitest/reports/locust_stress.html"
-                ),
-            ),
-            "spike": StepSpec(
-                name="4. Spike Test (Dot bien & Hoi phuc)",
-                suite=f"scope={scope}, 5->120->5 users (16s)",
-                key="locust_spike",
-                diagnostic=True,
-                cmd=(
-                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=spike "
-                    "LOCUST_WAIT_MIN=0.05 LOCUST_WAIT_MAX=0.15 "
-                    "LOCUST_MAX_ERROR_RATE=1.0 LOCUST_MAX_P99_MS=0 "
-                    f"{py} -m locust -f webchat/apitest/locustfile.py "
-                    f"--host {base_url} --headless --only-summary "
-                    "--csv webchat/apitest/reports/locust_spike "
-                    "--html webchat/apitest/reports/locust_spike.html"
-                ),
-            ),
-            "soak": StepSpec(
-                name="5. Soak Test (Tai ben / Endurance)",
-                suite=f"scope={scope}, 15 users, 5/s, {soak_time}",
-                key="locust_soak",
-                cmd=(
-                    f"LOCUST_SCOPE={scope} LOCUST_TEST_TYPE=soak "
-                    f"LOCUST_MAX_ERROR_RATE={err_rate} LOCUST_MAX_P99_MS={p99} "
-                    f"{py} -m locust -f webchat/apitest/locustfile.py "
-                    f"--host {base_url} --headless -u 15 -r 5 -t {soak_time} --only-summary "
-                    "--csv webchat/apitest/reports/locust_soak "
-                    "--html webchat/apitest/reports/locust_soak.html"
-                ),
-            ),
         }
         if suite_sel == "all":
-            return list(catalog.values())
+            return [catalog[k] for k in ("load", "stress", "spike", "soak", "breakpoint")]
         if suite_sel in catalog:
             return [catalog[suite_sel]]
         raise ValueError(f"Unknown LOCUST_SUITE: {suite_sel}")
@@ -751,7 +768,7 @@ def _locust_sections(
             f"- **Bieu do PNG (4 panel: Stress + Spike + 5-Type RED + USE):** `{chart_path.relative_to(ROOT_DIR)}`"
             if chart_path
             else "- Bieu do PNG: khong tao duoc",
-            "- **HTML tuong tac:** `webchat/apitest/reports/locust_report.html` (va `locust_smoke.html`, `locust_stress.html`, `locust_spike.html`, `locust_soak.html`)",
+            "- **HTML tuong tac:** `webchat/apitest/reports/locust_report.html` (va `locust_stress.html`, `locust_spike.html`, `locust_soak.html`, `locust_breakpoint.html`, `locust_smoke.html`)",
         ]
     )
     return lines
@@ -838,7 +855,7 @@ def main() -> int:
     for idx, step in enumerate(steps, start=1):
         sampler_thread: threading.Thread | None = None
         if mode == "locust" and step.key in {"locust_stress", "locust_load"} and not use_rows:
-            scope = os.environ.get("LOCUST_SCOPE", "identity")
+            scope = os.environ.get("LOCUST_SCOPE", "all")
             delay = 8.0 if step.key == "locust_stress" else 6.0
 
             def _capture_mid_load(s_scope: str = scope, wait_s: float = delay) -> None:
@@ -865,7 +882,7 @@ def main() -> int:
 
     if mode == "locust":
         if not use_rows:
-            use_rows.extend(_sample_use_resources(os.environ.get("LOCUST_SCOPE", "identity")))
+            use_rows.extend(_sample_use_resources(os.environ.get("LOCUST_SCOPE", "all")))
         metrics = _fetch_identity_metrics(f"http://127.0.0.1:{gw_port}")
         max_err = float(os.environ.get("LOCUST_MAX_ERROR_RATE", "0.001"))
         max_p99 = float(os.environ.get("LOCUST_MAX_P99_MS", "300"))

@@ -1,0 +1,142 @@
+{
+  "id": null,
+  "uid": "webchat-observability",
+  "title": "WebChat SOA — Full Services & Falco Security Monitor",
+  "tags": ["webchat", "prometheus", "falco"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 3,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Healthy WebChat Containers",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(webchat_container_up)", "refId": "A" }],
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Identity Users / Outbox Pending",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "identity_users_total", "legendFormat": "Users", "refId": "A" },
+        { "expr": "identity_outbox_pending", "legendFormat": "Outbox Pending", "refId": "B" }
+      ],
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Gateway RPS (Live All Services)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(webchat_gateway_requests_total[1m])) or vector(0)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Falco Runtime Alerts (Total)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(webchat_falco_alerts_total) or sum(falcosecurity_falco_rules_matches_total) or vector(0)", "refId": "A" }],
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU Usage (%) — All 11 WebChat Containers",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "webchat_container_cpu_percent", "legendFormat": "{{service}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0 } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Memory Working Set (MiB) — All 11 WebChat Containers",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "webchat_container_memory_mib", "legendFormat": "{{service}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "mebibytes", "min": 0 } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Gateway Traffic RPS by Backend Service & Status",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (service, status_class) (rate(webchat_gateway_requests_total[1m]))",
+          "legendFormat": "{{service}} ({{status_class}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Gateway Request Latency p95 / p99 (ms) & Health Probes",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (service, le) (rate(webchat_gateway_request_duration_ms_bucket[1m])))",
+          "legendFormat": "{{service}} p95",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (service, le) (rate(webchat_gateway_request_duration_ms_bucket[1m])))",
+          "legendFormat": "{{service}} p99",
+          "refId": "B"
+        },
+        {
+          "expr": "webchat_service_probe_latency_ms",
+          "legendFormat": "probe {{service}}",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms", "min": 0 } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Falco Alerts by Container & Rule",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "webchat_falco_alerts_total",
+          "legendFormat": "{{container}} — {{rule}} ({{priority}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "min": 0 } }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Container Status (1=Healthy, 0=Down) & Falco Kernel Syscalls/s",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "webchat_container_up", "legendFormat": "up {{service}}", "refId": "A" },
+        { "expr": "webchat_service_probe_up", "legendFormat": "http {{service}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1.2 } }
+    }
+  ]
+}

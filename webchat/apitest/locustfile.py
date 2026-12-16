@@ -415,28 +415,40 @@ def _enforce_p95_p99_slos(environment, **kwargs) -> None:
         environment.process_exit_code = 1
 
 
-if LOCUST_TEST_TYPE in {"stress", "spike"}:
+if LOCUST_TEST_TYPE in {"stress", "spike", "breakpoint"}:
 
     class WebChatLoadShape(LoadTestShape):
-        """Step-ramp (ceiling/breakpoint) for stress and sudden burst+recovery for spike."""
+        """Step-ramp for stress, sudden burst+recovery for spike, and ceiling finder for breakpoint."""
 
         _STRESS_STAGES = (
-            (4.0, 15, 15),
-            (8.0, 35, 20),
-            (12.0, 65, 30),
-            (16.0, 100, 35),
-            (20.0, 150, 50),
-            (24.0, 220, 70),
+            (6.0, 60, 30),
+            (16.0, 180, 60),
+            (28.0, 320, 80),
+            (40.0, 420, 100),
         )
         _SPIKE_STAGES = (
-            (4.0, 5, 5),
-            (10.0, 120, 120),
-            (16.0, 5, 60),
+            (6.0, 10, 10),
+            (16.0, 500, 250),
+            (28.0, 10, 500),
+        )
+        _BREAKPOINT_STAGES = (
+            (6.0, 60, 30),
+            (12.0, 160, 80),
+            (18.0, 280, 120),
+            (25.0, 400, 150),
+            (32.0, 550, 180),
+            (40.0, 700, 200),
+            (47.0, 850, 200),
         )
 
         def tick(self) -> tuple[int, float] | None:
             run_time = self.get_run_time()
-            stages = self._STRESS_STAGES if LOCUST_TEST_TYPE == "stress" else self._SPIKE_STAGES
+            if LOCUST_TEST_TYPE == "stress":
+                stages = self._STRESS_STAGES
+            elif LOCUST_TEST_TYPE == "spike":
+                stages = self._SPIKE_STAGES
+            else:
+                stages = self._BREAKPOINT_STAGES
             for duration, users, spawn_rate in stages:
                 if run_time < duration:
                     return users, float(spawn_rate)
